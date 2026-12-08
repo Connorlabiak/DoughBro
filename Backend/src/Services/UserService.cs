@@ -4,6 +4,7 @@ using DoughBro.src.Services.Interfaces;
 
 namespace DoughBro.src.Services
 {
+    using DoughBro.src.DTOs;
     public class UserService : IUserService
     {
         private readonly IUserRepository _userRepository;
@@ -11,6 +12,24 @@ namespace DoughBro.src.Services
         public UserService(IUserRepository userRepository)
         {
             _userRepository = userRepository;
+        }
+
+        public Task CreateProfileIfMissingAsync(string userId, CreateUserProfileRequest request)
+        {
+            string firstName = request.FirstName.Trim();
+            string email = request.Email.Trim();
+            if (string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(email))
+            {
+                throw new ArgumentException("First name and email are required.");
+            }
+
+            return _userRepository.CreateProfileIfMissingAsync(new UserModel
+            {
+                Id = userId,
+                FirstName = firstName,
+                Email = email,
+                CreatedAt = DateTime.UtcNow,
+            });
         }
 
         public async Task<IEnumerable<PlaidAccessTokenModel>?> FetchPlaidAccessTokens(string userId)

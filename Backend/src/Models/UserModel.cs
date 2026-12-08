@@ -8,13 +8,13 @@ namespace DoughBro.src.Models
 		[FirestoreDocumentId]
 		public required string Id { get; set; }
 
-        [FirestoreProperty]
+		[FirestoreProperty("firstName")]
 		public required string FirstName { get; set; }
 
-        [FirestoreProperty]
-		public required string LastName { get; set; }
+		[FirestoreProperty("email")]
+		public required string Email { get; set; }
 
-		[FirestoreProperty]
-		public DateOnly? Birthday { get; set; }
+		[FirestoreProperty("createdAt")]
+		public DateTime CreatedAt { get; set; }
 	}
 }

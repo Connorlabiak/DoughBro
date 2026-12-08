@@ -3,6 +3,8 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Rebuilt responsive login and signup experience and added first-name collection for email signup.
+- [x] Added frontend profile creation calls for new email and Google accounts.
 - [x] Added a hidden-transaction drop target and corrected transaction card layout and typography.
 - [x] Standardized the dashboard around a minimalist white, black, and purple accent palette.
 - [x] Added local transaction card editing with deferred persistence on category drop.

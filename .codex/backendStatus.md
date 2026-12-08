@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Added authorized, idempotent profile creation for new users in the Firestore users collection.
 - [x] Added the dark-gray Hidden category to default user category initialization.
 - [x] Added authorized transaction detail/category upsert for categorization drops.
 - [x] Seed default categories only for newly created Firebase accounts.

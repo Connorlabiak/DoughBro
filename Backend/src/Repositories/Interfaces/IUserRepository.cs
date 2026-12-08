@@ -5,6 +5,12 @@ namespace DoughBro.src.Repositories.Interfaces
     public interface IUserRepository
     {
         /// <summary>
+        /// Creates the user's profile document if it does not already exist.
+        /// </summary>
+        /// <param name="user">The authenticated user's profile.</param>
+        Task CreateProfileIfMissingAsync(UserModel user);
+
+        /// <summary>
         /// Saves the Plaid access token for a user to Firestore.
         /// </summary>
         /// <param name="token"> The access token.</param>
