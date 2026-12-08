@@ -3,6 +3,11 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Removed dashboard customization, applied multi-subperiod selection across all analytics, and corrected timeline spacing and week-of-Monday labels.
+- [x] Fixed dashboard KPI styling and net-spend refund calculations; added 20–100 row pagination, category labels/colors, multi-period chart selection, explicit timeframe units, and pointer cursors.
+- [x] Standardized route components and filenames: Dashboard, TransactionsPage, and CategoriesPage.
+- [x] Replaced the former categorization Dashboard route with the Spending Dashboard and renamed the categorization workspace to Transactions.
+- [x] Added responsive spending trends with timeframe navigation, rolling comparisons, category analysis, an interactive subperiod chart, transaction filters, and saved dashboard preferences.
 - [x] Rebuilt responsive login and signup experience and added first-name collection for email signup.
 - [x] Added frontend profile creation calls for new email and Google accounts.
 - [x] Added a hidden-transaction drop target and corrected transaction card layout and typography.

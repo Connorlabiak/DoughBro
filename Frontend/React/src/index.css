@@ -1,1 +1,10 @@
 @import "tailwindcss";
+
+button:not(:disabled),
+a[href],
+[role="button"],
+select,
+input[type="checkbox"],
+label:has(> input[type="checkbox"]) {
+  cursor: pointer;
+}
