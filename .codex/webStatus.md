@@ -3,6 +3,8 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Replaced the former categorization Dashboard route with the Spending Dashboard and renamed the categorization workspace to Transactions.
+- [x] Added responsive spending trends with timeframe navigation, rolling comparisons, category analysis, an interactive subperiod chart, transaction filters, and saved dashboard preferences.
 - [x] Rebuilt responsive login and signup experience and added first-name collection for email signup.
 - [x] Added frontend profile creation calls for new email and Google accounts.
 - [x] Added a hidden-transaction drop target and corrected transaction card layout and typography.

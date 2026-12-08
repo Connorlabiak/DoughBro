@@ -112,6 +112,7 @@ export default function CategoriesPage() {
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-3">
                     <Button variant="outline" onClick={() => navigate("/dashboard")}>Dashboard</Button>
+                    <Button variant="outline" onClick={() => navigate("/transactions")}>Transactions</Button>
                     <Button onClick={openAddModal} disabled={!firstUnusedColorId}>Add Category</Button>
                     <Button variant="outline" onClick={() => logout()}>Logout</Button>
                 </div>

@@ -175,12 +175,13 @@ export default function Dashboard() {
         <div className="min-h-screen bg-white text-zinc-950">
             <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-6 py-4">
                 <div>
-                    <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
+                    <h1 className="text-2xl font-semibold tracking-tight">Transactions</h1>
                     <p className="text-sm text-zinc-500">
                         {categorizedCount} categorized / {uncategorizedTransactions.length} waiting
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-3">
+                    <Button variant="outline" onClick={() => navigate("/dashboard")}>Dashboard</Button>
                     <Button variant="outline" className="border-[#BF00FF] text-[#BF00FF] hover:bg-[#BF00FF]/10 hover:text-[#BF00FF]" onClick={() => navigate("/categories")}>Categories</Button>
                     <PlaidLinkButton />
                     <SyncTransactionsButton onSyncCompleteCallback={loadDashboardData} />
