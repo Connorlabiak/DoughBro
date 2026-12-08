@@ -12,17 +12,10 @@ import type { Category, Transaction } from "@/types/api";
 type Period = "week" | "month" | "year";
 type ChartMode = "daily" | "cumulative";
 type SortMode = "spend" | "change" | "alphabetical";
-type SectionId = "summary" | "chart" | "categories" | "transactions";
 type ChartPoint = { key: string; label: string; amount: number; cumulative: number; date: Date };
 type CategorySummary = { id: string; name: string; amount: number; average: number; share: number; delta: number; color: string };
 
 const PERIODS: Period[] = ["week", "month", "year"];
-const SECTION_LABELS: Record<SectionId, string> = {
-    summary: "Summary cards",
-    chart: "Spending chart",
-    categories: "Category breakdown",
-    transactions: "Transactions list",
-};
 const COLOR_SET = ["#59745b", "#d4a64b", "#7297aa", "#bd7558", "#8175a6", "#7c9d82", "#b8758b", "#a18d61"];
 
 function localDate(value: string) {
@@ -109,8 +102,8 @@ function buildPoints(transactions: Transaction[], start: Date, period: Period): 
     } else if (period === "week") {
         for (let day = 0; day < 7; day += 1) slotStarts.push(new Date(start.getFullYear(), start.getMonth(), start.getDate() + day));
     } else {
-        const days = Math.round((end.getTime() - start.getTime()) / 86400000);
-        for (let week = 0; week < Math.ceil(days / 7); week += 1) slotStarts.push(new Date(start.getFullYear(), start.getMonth(), start.getDate() + week * 7));
+        const firstMonday = new Date(start.getFullYear(), start.getMonth(), start.getDate() - ((start.getDay() + 6) % 7));
+        for (let week = new Date(firstMonday); week < end; week.setDate(week.getDate() + 7)) slotStarts.push(new Date(week));
     }
     let cumulative = 0;
     for (const slot of slotStarts) {
@@ -121,11 +114,26 @@ function buildPoints(transactions: Transaction[], start: Date, period: Period): 
         const amount = spendTotal(transactions.filter((transaction) => isWithin(localDate(transaction.date), slot, next)));
         cumulative += amount;
         const label = period === "year" ? slot.toLocaleDateString(undefined, { month: "short" })
-            : period === "week" ? slot.toLocaleDateString(undefined, { weekday: "short" })
-                : `W${Math.ceil(slot.getDate() / 7)}`;
+            : period === "week" ? slot.toLocaleDateString(undefined, { weekday: "short", month: "numeric", day: "numeric" })
+                : `Week of ${slot.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}`;
         points.push({ key: slot.toISOString(), label, amount, cumulative, date: slot });
     }
     return points;
+}
+
+function pointEnd(point: ChartPoint, period: Period) {
+    if (period === "year") return new Date(point.date.getFullYear(), point.date.getMonth() + 1, 1);
+    return new Date(point.date.getFullYear(), point.date.getMonth(), point.date.getDate() + (period === "month" ? 7 : 1));
+}
+
+function transactionsForPointIndexes(transactions: Transaction[], start: Date, period: Period, indexes: number[]) {
+    if (indexes.length === 0) return transactions;
+    const points = buildPoints(transactions, start, period);
+    const selectedRanges = indexes.flatMap((index) => {
+        const point = points[index];
+        return point ? [{ start: point.date, end: pointEnd(point, period) }] : [];
+    });
+    return transactions.filter((transaction) => selectedRanges.some((range) => isWithin(localDate(transaction.date), range.start, range.end)));
 }
 
 function SectionCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
@@ -138,7 +146,7 @@ export default function Dashboard() {
     const [categories, setCategories] = useState<Category[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [period, setPeriod] = useState<Period>(() => (localStorage.getItem("doughbro-period") as Period) || "month");
+    const [period, setPeriod] = useState<Period>("month");
     const [offset, setOffset] = useState(0);
     const [averageWindow, setAverageWindow] = useState(3);
     const [chartMode, setChartMode] = useState<ChartMode>("daily");
@@ -150,14 +158,6 @@ export default function Dashboard() {
     const [query, setQuery] = useState("");
     const [source, setSource] = useState("all");
     const [detailsId, setDetailsId] = useState<string | null>(null);
-    const [showCustomize, setShowCustomize] = useState(false);
-    const [visibleSections, setVisibleSections] = useState<SectionId[]>(() => {
-        try {
-            return JSON.parse(localStorage.getItem("doughbro-visible-sections") ?? "null") ?? ["summary", "chart", "categories", "transactions"];
-        } catch {
-            return ["summary", "chart", "categories", "transactions"];
-        }
-    });
 
     useEffect(() => {
         void Promise.all([getTransactions(1000), getCategories()]).then(([items, categoryList]) => {
@@ -169,40 +169,41 @@ export default function Dashboard() {
         }).finally(() => setIsLoading(false));
     }, []);
 
-    useEffect(() => {
-        localStorage.setItem("doughbro-period", period);
-    }, [period]);
-    useEffect(() => {
-        localStorage.setItem("doughbro-visible-sections", JSON.stringify(visibleSections));
-    }, [visibleSections]);
-
     const start = useMemo(() => shiftPeriod(startOfPeriod(new Date(), period), period, offset), [period, offset]);
     const end = useMemo(() => periodEnd(start, period), [start, period]);
     const firstTransactionDate = useMemo(() => transactions.length ? Math.min(...transactions.map((transaction) => localDate(transaction.date).getTime())) : Number.POSITIVE_INFINITY, [transactions]);
     const periodItems = useMemo(() => periodTransactions(transactions, start, period), [transactions, start, period]);
-    const points = useMemo(() => buildPoints(periodItems, start, period), [periodItems, start, period]);
-    const currentTotal = spendTotal(periodItems);
+    const basePoints = useMemo(() => buildPoints(periodItems, start, period), [periodItems, start, period]);
+    const selectedDatePoints = basePoints.filter((point) => selectedPoints.has(point.key));
+    const selectedPointIndexes = selectedDatePoints.map((point) => basePoints.findIndex((basePoint) => basePoint.key === point.key));
+    const analyticsTransactions = useMemo(() => transactionsForPointIndexes(periodItems, start, period, selectedPointIndexes), [periodItems, start, period, selectedPoints]);
+    const points = useMemo(() => buildPoints(analyticsTransactions, start, period), [analyticsTransactions, start, period]);
+    const currentTotal = spendTotal(analyticsTransactions);
     const pastTotals = useMemo(() => Array.from({ length: averageWindow }, (_, index) => {
         const priorStart = shiftPeriod(start, period, -(index + 1));
-        return periodEnd(priorStart, period).getTime() > firstTransactionDate ? spendTotal(periodTransactions(transactions, priorStart, period)) : null;
-    }).filter((amount): amount is number => amount !== null), [transactions, start, period, averageWindow, firstTransactionDate]);
+        return periodEnd(priorStart, period).getTime() > firstTransactionDate
+            ? spendTotal(transactionsForPointIndexes(periodTransactions(transactions, priorStart, period), priorStart, period, selectedPointIndexes))
+            : null;
+    }).filter((amount): amount is number => amount !== null), [transactions, start, period, averageWindow, firstTransactionDate, selectedPoints]);
     const rollingAverage = pastTotals.length ? pastTotals.reduce((sum, amount) => sum + amount, 0) / pastTotals.length : 0;
     const longTotals = useMemo(() => Array.from({ length: 12 }, (_, index) => {
         const priorStart = shiftPeriod(start, period, -(index + 1));
-        return periodEnd(priorStart, period).getTime() > firstTransactionDate ? spendTotal(periodTransactions(transactions, priorStart, period)) : null;
-    }).filter((amount): amount is number => amount !== null), [transactions, start, period, firstTransactionDate]);
+        return periodEnd(priorStart, period).getTime() > firstTransactionDate
+            ? spendTotal(transactionsForPointIndexes(periodTransactions(transactions, priorStart, period), priorStart, period, selectedPointIndexes))
+            : null;
+    }).filter((amount): amount is number => amount !== null), [transactions, start, period, firstTransactionDate, selectedPoints]);
     const yearAverage = longTotals.reduce((sum, amount) => sum + amount, 0) / (longTotals.length || 1);
     const averageDelta = currentTotal - rollingAverage;
     const annualDelta = currentTotal - yearAverage;
     const currentCategoryTotals = useMemo(() => {
         const totals = new Map<string, number>();
-        for (const transaction of periodItems) {
+        for (const transaction of analyticsTransactions) {
             const matchedCategory = categoryForValue(transaction.category, categories);
             const categoryId = matchedCategory?.id ?? (categoryName(transaction.category, categories) === "Unsorted" ? "unsorted" : transaction.category ?? "unsorted");
             totals.set(categoryId, (totals.get(categoryId) ?? 0) + transaction.amount);
         }
         return totals;
-    }, [periodItems, categories]);
+    }, [analyticsTransactions, categories]);
     const categorySummaries = useMemo<CategorySummary[]>(() => {
         const ids = new Set([...categories.map((category) => category.id), ...currentCategoryTotals.keys()]);
         const summaries = [...ids].map((id, index) => {
@@ -211,7 +212,7 @@ export default function Dashboard() {
             const previous = Array.from({ length: averageWindow }, (_, periodIndex) => {
                 const priorStart = shiftPeriod(start, period, -(periodIndex + 1));
                 return periodEnd(priorStart, period).getTime() > firstTransactionDate
-                    ? spendTotal(periodTransactions(transactions, priorStart, period).filter((item) => {
+                    ? spendTotal(transactionsForPointIndexes(periodTransactions(transactions, priorStart, period), priorStart, period, selectedPointIndexes).filter((item) => {
                         const matchedCategory = categoryForValue(item.category, categories);
                         const itemId = matchedCategory?.id ?? (categoryName(item.category, categories) === "Unsorted" ? "unsorted" : item.category ?? "unsorted");
                         return itemId === id;
@@ -224,26 +225,17 @@ export default function Dashboard() {
         if (sortMode === "alphabetical") return summaries.sort((a, b) => a.name.localeCompare(b.name));
         if (sortMode === "change") return summaries.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
         return summaries.sort((a, b) => b.amount - a.amount);
-    }, [categories, currentCategoryTotals, transactions, start, period, averageWindow, currentTotal, sortMode, firstTransactionDate]);
+    }, [categories, currentCategoryTotals, transactions, start, period, averageWindow, currentTotal, sortMode, firstTransactionDate, selectedPoints]);
     const categoryScale = Math.max(1, ...categorySummaries.map((category) => Math.abs(category.amount)));
 
-    const endForPoint = (point: ChartPoint) => {
-        if (period === "year") return new Date(point.date.getFullYear(), point.date.getMonth() + 1, 1);
-        if (period === "month") return new Date(point.date.getFullYear(), point.date.getMonth(), point.date.getDate() + 7);
-        return new Date(point.date.getFullYear(), point.date.getMonth(), point.date.getDate() + 1);
-    };
-    const selectedDatePoints = points.filter((point) => selectedPoints.has(point.key));
-    const filteredTransactions = useMemo(() => transactions.filter((transaction) => {
-        const date = localDate(transaction.date);
-        const matchesPeriod = isWithin(date, start, end);
+    const filteredTransactions = useMemo(() => analyticsTransactions.filter((transaction) => {
         const matchedCategory = categoryForValue(transaction.category, categories);
         const transactionCategoryId = matchedCategory?.id ?? (categoryName(transaction.category, categories) === "Unsorted" ? "unsorted" : transaction.category ?? "unsorted");
         const matchesCategory = !selectedCategory || transactionCategoryId === selectedCategory;
-        const matchesPoint = selectedDatePoints.length === 0 || selectedDatePoints.some((selectedDate) => isWithin(date, selectedDate.date, endForPoint(selectedDate)));
         const matchesSource = source === "all" || transaction.origin.toLowerCase() === source;
         const haystack = `${transaction.name} ${transaction.merchantName ?? ""} ${transaction.description ?? ""}`.toLowerCase();
-        return matchesPeriod && matchesCategory && matchesPoint && matchesSource && haystack.includes(query.toLowerCase());
-    }).sort((a, b) => localDate(b.date).getTime() - localDate(a.date).getTime()), [transactions, categories, start, end, selectedCategory, selectedDatePoints, source, query, period]);
+        return matchesCategory && matchesSource && haystack.includes(query.toLowerCase());
+    }).sort((a, b) => localDate(b.date).getTime() - localDate(a.date).getTime()), [analyticsTransactions, categories, selectedCategory, source, query]);
     const transactionPageCount = Math.max(1, Math.ceil(filteredTransactions.length / pageSize));
     const currentTransactionPage = Math.min(transactionPage, transactionPageCount);
     const visibleTransactions = filteredTransactions.slice((currentTransactionPage - 1) * pageSize, currentTransactionPage * pageSize);
@@ -259,6 +251,8 @@ export default function Dashboard() {
     const expectedAtPace = rollingAverage * elapsed;
     const paceAhead = currentTotal > expectedAtPace;
     const currentPeriod = offset === 0;
+    const subperiodUnit = period === "year" ? "month" : period === "month" ? "week" : "day";
+    const selectedRangeLabel = selectedPoints.size > 0 ? `${selectedPoints.size} selected ${subperiodUnit}${selectedPoints.size === 1 ? "" : "s"}` : period;
     const windowLabel = period === "week" ? "daily" : period === "month" ? "weekly" : "monthly";
     const chartMax = Math.max(1, ...points.map((point) => Math.abs(chartMode === "daily" ? point.amount : point.cumulative)), ...(chartMode === "cumulative" ? [Math.abs(rollingAverage)] : []));
     const chartCoordinates = points.map((point, index) => ({
@@ -267,8 +261,7 @@ export default function Dashboard() {
     }));
     const chartPath = chartCoordinates.map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`).join(" ");
     const benchmarkY = 58 - (chartMode === "cumulative" ? rollingAverage : rollingAverage / Math.max(1, points.length)) / chartMax * 42;
-    const orderedSections: SectionId[] = ["summary", "chart", "categories", "transactions"];
-    const showSection = (id: SectionId) => visibleSections.includes(id);
+    const sections = ["summary", "chart", "categories", "transactions"] as const;
     const logout = async () => signOut(auth);
 
     return (
@@ -279,7 +272,6 @@ export default function Dashboard() {
                     <div className="flex flex-wrap items-center gap-2">
                         <Button variant="outline" className="rounded-xl border-[#dce2d7] bg-white" onClick={() => navigate("/transactions")}>Transactions</Button>
                         <Button variant="outline" className="rounded-xl border-[#dce2d7] bg-white" onClick={() => navigate("/categories")}>Categories</Button>
-                        <Button variant="outline" className="rounded-xl border-[#dce2d7] bg-white" onClick={() => setShowCustomize((value) => !value)}>Customize</Button>
                         <Button variant="outline" className="rounded-xl border-[#dce2d7] bg-white" onClick={() => void logout()}>Log out</Button>
                     </div>
                 </div>
@@ -294,27 +286,25 @@ export default function Dashboard() {
                     </div>
                 </div>
 
-                {showCustomize && <SectionCard className="!p-4"><div className="flex flex-wrap items-center justify-between gap-4"><div><h2 className="text-sm font-semibold">Make it yours</h2><p className="mt-1 text-xs text-[#879083]">Choose which sections appear and adjust their order.</p></div><div className="flex flex-wrap gap-2">{orderedSections.map((id) => <label key={id} className="flex items-center gap-2 rounded-lg border border-[#e4e7df] px-3 py-2 text-xs"><input type="checkbox" checked={showSection(id)} onChange={(event) => setVisibleSections((items) => event.target.checked ? [...items, id] : items.filter((item) => item !== id))} />{SECTION_LABELS[id]}</label>)}</div><div className="flex items-center gap-2"><span className="text-[10px] font-semibold uppercase tracking-widest text-[#8b9386]">Order</span>{visibleSections.map((id, index) => <button key={id} type="button" title={`Move ${SECTION_LABELS[id]} earlier`} disabled={index === 0} onClick={() => setVisibleSections((items) => { const next = [...items]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })} className="rounded-lg bg-[#f1f4ef] px-2 py-1 text-xs disabled:opacity-40">↑ {SECTION_LABELS[id]}</button>)}</div></div></SectionCard>}
-
                 {error && <SectionCard><p role="alert" className="text-sm font-medium text-[#a6483c]">{error}</p></SectionCard>}
                 {isLoading ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <div key={i} className="h-36 animate-pulse rounded-[1.35rem] bg-white" />)}</div> : <>
-                    {orderedSections.filter(showSection).map((section) => {
+                    {sections.map((section) => {
                         if (section === "summary") return <div key={section} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                            <SectionCard className="bg-[#31483a] text-white"><p className="text-xs font-medium text-white/70">Total net spend · {period}</p><p className="mt-3 text-3xl font-semibold tracking-tight">{money(currentTotal)}</p><p className="mt-2 text-xs text-white/70">{periodName(start, period, offset)} · {periodItems.length} transactions</p></SectionCard>
-                            <SectionCard><div className="flex items-start justify-between gap-2"><p className="text-xs font-medium text-[#879083]">{averageWindow}-{period} average</p><label className="flex items-center gap-1 text-[10px] text-[#899286]">Periods<select aria-label="Average sample size" value={averageWindow} onChange={(event) => setAverageWindow(Number(event.target.value))} className="rounded-lg border border-[#e1e5dc] bg-white px-1.5 py-1 text-xs text-[#31483a]">{[3, 4, 6, 9, 12].map((n) => <option key={n} value={n}>{n}</option>)}</select></label></div><p className="mt-3 text-3xl font-semibold tracking-tight">{money(rollingAverage)}</p><p className="mt-2 text-xs text-[#879083]">Previous {averageWindow} {period}{averageWindow === 1 ? "" : "s"}{pastTotals.length < averageWindow ? ` · ${pastTotals.length} available` : ""}</p></SectionCard>
-                            <SectionCard><p className="text-xs font-medium text-[#879083]">Change vs. {averageWindow}-{period} average</p><p className={`mt-3 text-3xl font-semibold tracking-tight ${averageDelta > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>{averageDelta > 0 ? "+" : ""}{money(averageDelta)}</p><p className="mt-2 text-xs text-[#879083]">{rollingAverage ? `${averageDelta > 0 ? "+" : ""}${(averageDelta / Math.abs(rollingAverage) * 100).toFixed(1)}%` : "No previous period data"} vs. average net spend</p></SectionCard>
-                            <SectionCard><p className="text-xs font-medium text-[#879083]">Change vs. 12-{period} average</p><p className={`mt-3 text-3xl font-semibold tracking-tight ${annualDelta > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>{annualDelta > 0 ? "+" : ""}{money(annualDelta)}</p><p className="mt-2 text-xs text-[#879083]">{yearAverage ? `${annualDelta > 0 ? "+" : ""}${(annualDelta / Math.abs(yearAverage) * 100).toFixed(1)}%` : "No history yet"} vs. average net spend{longTotals.length < 12 ? ` · ${longTotals.length} available` : ""}</p></SectionCard>
-                        </div>{currentPeriod && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e3e7df] bg-[#eef2eb] px-4 py-3"><span className="text-xs font-semibold">Spending pace · this {period}</span><span className={`text-xs font-medium ${paceAhead ? "text-[#a65c46]" : "text-[#557d5c]"}`}>{currentTotal === 0 ? "No spending recorded yet" : `${money(currentTotal)} net spent · ${elapsed < 0.02 ? "period just started" : `${money(Math.abs(currentTotal - expectedAtPace))} ${paceAhead ? "ahead of" : "under"} pace`}`}</span></div>}</div>;
+                            <SectionCard className="bg-[#31483a] text-white"><p className="text-xs font-medium text-white/70">{selectedPoints.size ? `Net spend · ${selectedRangeLabel}` : `Total net spend · ${period}`}</p><p className="mt-3 text-3xl font-semibold tracking-tight">{money(currentTotal)}</p><p className="mt-2 text-xs text-white/70">{periodName(start, period, offset)} · {analyticsTransactions.length} transactions</p></SectionCard>
+                            <SectionCard><div className="flex items-start justify-between gap-2"><p className="text-xs font-medium text-[#879083]">{averageWindow}-{period} avg{selectedPoints.size ? ` · ${selectedRangeLabel}` : ""}</p><label className="flex items-center gap-1 text-[10px] text-[#899286]">Periods<select aria-label="Average sample size" value={averageWindow} onChange={(event) => setAverageWindow(Number(event.target.value))} className="rounded-lg border border-[#e1e5dc] bg-white px-1.5 py-1 text-xs text-[#31483a]">{[3, 4, 6, 9, 12].map((n) => <option key={n} value={n}>{n}</option>)}</select></label></div><p className="mt-3 text-3xl font-semibold tracking-tight">{money(rollingAverage)}</p><p className="mt-2 text-xs text-[#879083]">Previous {averageWindow} {period}{averageWindow === 1 ? "" : "s"}{pastTotals.length < averageWindow ? ` · ${pastTotals.length} available` : ""}</p></SectionCard>
+                            <SectionCard><p className="text-xs font-medium text-[#879083]">Change vs. {averageWindow}-{period} avg{selectedPoints.size ? ` · ${selectedRangeLabel}` : ""}</p><p className={`mt-3 text-3xl font-semibold tracking-tight ${averageDelta > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>{averageDelta > 0 ? "+" : ""}{money(averageDelta)}</p><p className="mt-2 text-xs text-[#879083]">{rollingAverage ? `${averageDelta > 0 ? "+" : ""}${(averageDelta / Math.abs(rollingAverage) * 100).toFixed(1)}%` : "No previous period data"} vs. average net spend</p></SectionCard>
+                            <SectionCard><p className="text-xs font-medium text-[#879083]">Change vs. 12-{period} avg{selectedPoints.size ? ` · ${selectedRangeLabel}` : ""}</p><p className={`mt-3 text-3xl font-semibold tracking-tight ${annualDelta > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>{annualDelta > 0 ? "+" : ""}{money(annualDelta)}</p><p className="mt-2 text-xs text-[#879083]">{yearAverage ? `${annualDelta > 0 ? "+" : ""}${(annualDelta / Math.abs(yearAverage) * 100).toFixed(1)}%` : "No history yet"} vs. average net spend{longTotals.length < 12 ? ` · ${longTotals.length} available` : ""}</p></SectionCard>
+                        </div>{currentPeriod && selectedPoints.size === 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e3e7df] bg-[#eef2eb] px-4 py-3"><span className="text-xs font-semibold">Spending pace · this {period}</span><span className={`text-xs font-medium ${paceAhead ? "text-[#a65c46]" : "text-[#557d5c]"}`}>{currentTotal === 0 ? "No spending recorded yet" : `${money(currentTotal)} net spent · ${elapsed < 0.02 ? "period just started" : `${money(Math.abs(currentTotal - expectedAtPace))} ${paceAhead ? "ahead of" : "under"} pace`}`}</span></div>}</div>;
                         if (section === "chart") return <SectionCard key={section}>
                             <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#8a9486]">Spending rhythm · {period}</p><h2 className="mt-1 text-lg font-semibold">{period === "week" ? "Daily net spending" : period === "month" ? "Weekly net spending" : "Monthly net spending"}</h2></div><div className="flex rounded-lg bg-[#f2f4ef] p-1"><button type="button" onClick={() => setChartMode("daily")} className={`rounded-md px-3 py-2 text-xs font-semibold ${chartMode === "daily" ? "bg-white shadow-sm" : "text-[#828a7f]"}`}>By {windowLabel}</button><button type="button" onClick={() => setChartMode("cumulative")} className={`rounded-md px-3 py-2 text-xs font-semibold ${chartMode === "cumulative" ? "bg-white shadow-sm" : "text-[#828a7f]"}`}>Cumulative {period}</button></div></div>
-                            {points.every((point) => point.amount === 0) ? <div className="grid min-h-56 place-items-center rounded-xl bg-[#f7f8f4] text-center"><div><p className="text-sm font-semibold">No spending in this {period} yet</p><p className="mt-1 text-xs text-[#90988c]">Once transactions arrive, you’ll see your spending rhythm here.</p></div></div> : <div className="rounded-xl bg-[#f8f9f6] p-3 sm:p-5"><div className="relative h-56 sm:h-64"><div className="absolute inset-0 flex flex-col justify-between pb-7 pt-2 text-[10px] text-[#9ba296]">{[1, 0, -1].map((part) => <div key={part} className="relative border-t border-dashed border-[#e1e5dc] pl-1">{money(chartMax * part, true)}</div>)}</div><svg role="img" aria-label={`${chartMode === "daily" ? "Net spending" : "Cumulative net spending"} by ${period === "week" ? "day" : period === "month" ? "week" : "month"}`} viewBox="0 0 100 108" preserveAspectRatio="none" className="absolute inset-x-8 top-2 h-[calc(100%-2rem)] w-[calc(100%-4rem)] overflow-visible">
+                            {points.every((point) => point.amount === 0) ? <div className="grid min-h-56 place-items-center rounded-xl bg-[#f7f8f4] text-center"><div><p className="text-sm font-semibold">No spending in this {period} yet</p><p className="mt-1 text-xs text-[#90988c]">Once transactions arrive, you’ll see your spending rhythm here.</p></div></div> : <div className="overflow-x-auto rounded-xl bg-[#f8f9f6] p-3 sm:p-5"><div className="relative h-56 min-w-[900px] sm:h-64"><div className="absolute inset-0 flex flex-col justify-between pb-7 pt-2 text-[10px] text-[#9ba296]">{[1, 0, -1].map((part) => <div key={part} className="relative border-t border-dashed border-[#e1e5dc] pl-1">{money(chartMax * part, true)}</div>)}</div><svg role="img" aria-label={`${chartMode === "daily" ? "Net spending" : "Cumulative net spending"} by ${period === "week" ? "day" : period === "month" ? "week" : "month"}`} viewBox="0 0 100 108" preserveAspectRatio="none" className="absolute inset-x-8 top-2 h-[calc(100%-2rem)] w-[calc(100%-4rem)] overflow-visible">
                                 <line x1="0" x2="100" y1="58" y2="58" stroke="#dfe4db" strokeWidth=".8" />
                                 {chartMode === "cumulative" && <line x1="0" x2="100" y1={benchmarkY} y2={benchmarkY} stroke="#d4a64b" strokeWidth=".8" strokeDasharray="2 2" />}
                                 {chartMode === "daily" ? points.map((point, index) => { const width = 70 / points.length; const x = points.length === 1 ? 15 : index / points.length * 100 + (100 / points.length - width) / 2; const value = point.amount; const height = Math.abs(value) / chartMax * 42; const y = value < 0 ? 58 : 58 - height; const selected = selectedPoints.has(point.key); return <g key={point.key} role="button" tabIndex={0} aria-label={`${point.label}, ${money(value)}. ${selected ? "Deselect" : "Select"} to filter transactions`} onClick={() => togglePoint(point.key)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); togglePoint(point.key); } }} className="cursor-pointer focus:outline-none"><rect x={x} y={16} width={width} height={84} fill="transparent" /><rect x={x} y={y} width={width} height={height} rx="1.3" fill={selected ? "#d4a64b" : value < 0 ? "#bd7558" : "#66806a"} opacity={selected ? 1 : .82} /></g>; }) : <><path d={`${chartPath} L 100 58 L 0 58 Z`} fill="#6e8a70" fillOpacity=".12" /><path d={chartPath} fill="none" stroke="#55745b" strokeWidth="1.3" vectorEffect="non-scaling-stroke" />{points.map((point, index) => { const coordinate = chartCoordinates[index]; const selected = selectedPoints.has(point.key); return <circle key={point.key} role="button" tabIndex={0} aria-label={`${point.label}, ${money(point.cumulative)} cumulative. ${selected ? "Deselect" : "Select"} to filter transactions`} cx={coordinate.x} cy={coordinate.y} r={selected ? 2.5 : 1.5} fill={selected ? "#d4a64b" : "#55745b"} stroke="white" strokeWidth=".6" className="cursor-pointer focus:outline-none" onClick={() => togglePoint(point.key)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); togglePoint(point.key); } }} />; })}</>}
-                            </svg><div className="absolute inset-x-8 bottom-0 flex justify-between text-[10px] text-[#8d9688]">{points.filter((_, index) => period !== "month" || index % 2 === 0 || index === points.length - 1).map((point) => <button key={point.key} type="button" onClick={() => togglePoint(point.key)} className="max-w-10 truncate hover:text-[#31483a]">{point.label}</button>)}</div></div><div className="mt-3 flex items-center justify-between text-[10px] text-[#879083]"><span>{chartMode === "cumulative" ? `Dashed line: average per ${period}` : `Select one or more ${period === "year" ? "months" : period === "month" ? "weeks" : "days"} to filter transactions`}</span>{selectedPoints.size > 0 && <button type="button" onClick={() => setSelectedPoints(new Set())} className="font-semibold text-[#55745b]">Clear selection ({selectedPoints.size})</button>}</div></div>}
+                            </svg><div className="absolute inset-x-8 bottom-0 h-5 text-[10px] text-[#657063]">{points.map((point, index) => { const position = chartMode === "daily" ? (index + 0.5) / points.length * 100 : points.length === 1 ? 50 : index / (points.length - 1) * 100; return <button key={point.key} type="button" aria-pressed={selectedPoints.has(point.key)} onClick={() => togglePoint(point.key)} style={{ left: `${position}%`, transform: "translateX(-50%)" }} className="absolute max-w-none whitespace-nowrap font-medium hover:text-[#31483a]">{point.label}</button>; })}</div></div><div className="mt-3 flex min-w-[900px] items-center justify-between text-[10px] text-[#879083]"><span>{selectedPoints.size > 0 ? `Showing ${selectedPoints.size} selected ${period === "year" ? "months" : period === "month" ? "weeks" : "days"} across the dashboard` : chartMode === "cumulative" ? `Dashed line: average per ${period}` : `Select one or more ${period === "year" ? "months" : period === "month" ? "weeks" : "days"} to filter transactions`}</span>{selectedPoints.size > 0 && <button type="button" onClick={() => setSelectedPoints(new Set())} className="font-semibold text-[#55745b]">Clear selection ({selectedPoints.size})</button>}</div></div>}
                         </SectionCard>;
                         if (section === "categories") return <SectionCard key={section}>
-                            <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#8a9486]">Where it goes · {period}</p><h2 className="mt-1 text-lg font-semibold">Category breakdown</h2><p className="mt-1 text-xs text-[#8b9487]">Current {period} net spend vs. the previous {averageWindow} {period}{averageWindow === 1 ? "" : "s"}.</p></div><select aria-label="Sort categories" value={sortMode} onChange={(event) => setSortMode(event.target.value as SortMode)} className="rounded-xl border border-[#e1e5dc] bg-white px-3 py-2 text-xs"><option value="spend">Highest spend</option><option value="change">Largest change</option><option value="alphabetical">Alphabetical</option></select></div>
+                            <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#8a9486]">Where it goes · {selectedPoints.size ? selectedRangeLabel : period}</p><h2 className="mt-1 text-lg font-semibold">Category breakdown</h2><p className="mt-1 text-xs text-[#8b9487]">{selectedPoints.size ? `${selectedRangeLabel} net spend within this ${period}` : `Current ${period} net spend`} vs. matching subperiods in the previous {averageWindow} {period}{averageWindow === 1 ? "" : "s"}.</p></div><select aria-label="Sort categories" value={sortMode} onChange={(event) => setSortMode(event.target.value as SortMode)} className="rounded-xl border border-[#e1e5dc] bg-white px-3 py-2 text-xs"><option value="spend">Highest spend</option><option value="change">Largest change</option><option value="alphabetical">Alphabetical</option></select></div>
                             {categorySummaries.filter((category) => category.amount !== 0 || category.average !== 0).length === 0 ? <div className="rounded-xl bg-[#f7f8f4] px-5 py-8 text-center text-sm text-[#879083]">Your category insights will show here once transactions are categorized.</div> : <div className="space-y-1">{categorySummaries.filter((category) => category.amount !== 0 || category.average !== 0).map((category) => <button key={category.id} type="button" onClick={() => setSelectedCategory((value) => value === category.id ? null : category.id)} className={`grid w-full grid-cols-[minmax(110px,1.1fr)_minmax(90px,2fr)_auto] items-center gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-[#f6f8f3] sm:grid-cols-[minmax(130px,1.2fr)_minmax(120px,2fr)_auto_auto_auto] ${selectedCategory === category.id ? "bg-[#eef2eb]" : ""}`}><span className="flex min-w-0 items-center gap-2"><i className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: category.color }} /><span className="truncate text-xs font-semibold">{category.name}</span></span><span className="h-2 overflow-hidden rounded-full bg-[#edf0e9]"><span className="block h-full rounded-full" style={{ width: `${Math.abs(category.amount) / categoryScale * 100}%`, backgroundColor: category.color }} /></span><span className="text-right text-xs font-semibold tabular-nums">{money(category.amount)}</span><span className="hidden text-right text-xs tabular-nums text-[#899286] sm:block">avg {money(category.average)}</span><span className={`hidden min-w-16 text-right text-xs tabular-nums sm:block ${category.delta > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>{category.delta > 0 ? "+" : ""}{money(category.delta)} <span className="text-[#92998e]">· {category.share.toFixed(0)}%</span></span></button>)}</div>}
                         </SectionCard>;
                         return <SectionCard key={section}>
@@ -325,7 +315,6 @@ export default function Dashboard() {
                             {transactions.length >= 1000 && <p className="mt-4 text-center text-[10px] text-[#a0a69c]">Trends use your 1,000 most recent transactions.</p>}
                         </SectionCard>;
                     })}
-                    {visibleSections.length === 0 && <SectionCard className="text-center text-sm text-[#879083]">Choose a section in Customize to start building your dashboard.</SectionCard>}
                 </>}
                 <footer className="px-1 text-[10px] text-[#9aa196]">All figures reflect available transaction data.</footer>
             </main>
