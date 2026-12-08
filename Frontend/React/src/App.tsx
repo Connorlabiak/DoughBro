@@ -3,7 +3,7 @@ import SignIn from "@/components/Login";
 import { AuthProvider } from "@/context/AuthContext";
 import { ProtectedRoute, PublicOnlyRoute } from "@/components/RouteGuards";
 import Dashboard from "@/components/Dashboard";
-import SpendingDashboard from "@/components/SpendingDashboard";
+import TransactionsPage from "@/components/TransactionsPage";
 import CategoriesPage from "@/components/categories/CategoriesPage";
 
 function LoginPage() {
@@ -24,8 +24,8 @@ export default function App() {
                     </Route>
 
                     <Route element={<ProtectedRoute />}>
-                        <Route path="/dashboard" element={<SpendingDashboard />} />
-                        <Route path="/transactions" element={<Dashboard />} />
+                        <Route path="/dashboard" element={<Dashboard />} />
+                        <Route path="/transactions" element={<TransactionsPage />} />
                         <Route path="/categories" element={<CategoriesPage />} />
                     </Route>
 

@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Standardized route components and filenames: Dashboard, TransactionsPage, and CategoriesPage.
 - [x] Replaced the former categorization Dashboard route with the Spending Dashboard and renamed the categorization workspace to Transactions.
 - [x] Added responsive spending trends with timeframe navigation, rolling comparisons, category analysis, an interactive subperiod chart, transaction filters, and saved dashboard preferences.
 - [x] Rebuilt responsive login and signup experience and added first-name collection for email signup.
