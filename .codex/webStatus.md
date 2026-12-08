@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Fixed dashboard KPI styling and net-spend refund calculations; added 20–100 row pagination, category labels/colors, multi-period chart selection, explicit timeframe units, and pointer cursors.
 - [x] Standardized route components and filenames: Dashboard, TransactionsPage, and CategoriesPage.
 - [x] Replaced the former categorization Dashboard route with the Spending Dashboard and renamed the categorization workspace to Transactions.
 - [x] Added responsive spending trends with timeframe navigation, rolling comparisons, category analysis, an interactive subperiod chart, transaction filters, and saved dashboard preferences.
