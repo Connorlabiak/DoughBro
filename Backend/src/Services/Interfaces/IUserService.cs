@@ -2,8 +2,16 @@
 
 namespace DoughBro.src.Services.Interfaces
 {
+    using DoughBro.src.DTOs;
     public interface IUserService
     {
+        /// <summary>
+        /// Creates a profile for the authenticated user when one does not exist.
+        /// </summary>
+        /// <param name="userId">The authenticated Firebase user ID.</param>
+        /// <param name="request">The profile information supplied at signup.</param>
+        Task CreateProfileIfMissingAsync(string userId, CreateUserProfileRequest request);
+
         /// <summary>
         /// Saves the Plaid access token for a user to Firestore.
         /// </summary>

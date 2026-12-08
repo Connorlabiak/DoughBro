@@ -14,6 +14,16 @@ namespace DoughBro.src.Repositories
             _db = dbProvider.GetFirestoreDb();
         }
 
+        public async Task CreateProfileIfMissingAsync(UserModel user)
+        {
+            DocumentReference userRef = _db.Collection("users").Document(user.Id);
+            DocumentSnapshot snapshot = await userRef.GetSnapshotAsync();
+            if (!snapshot.Exists)
+            {
+                await userRef.CreateAsync(user);
+            }
+        }
+
         public async Task<IEnumerable<PlaidAccessTokenModel>?> FetchPlaidAccessTokens(string userId)
         {
             QuerySnapshot tokens = await _db.Collection("users").Document(userId).Collection("plaid_items").GetSnapshotAsync();
