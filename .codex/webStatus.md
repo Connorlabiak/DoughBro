@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Added separate GitHub Actions deployments for dev on master pushes and manually triggered production frontend deploys.
 - [x] Removed dashboard customization, applied multi-subperiod selection across all analytics, and corrected timeline spacing and week-of-Monday labels.
 - [x] Fixed dashboard KPI styling and net-spend refund calculations; added 20–100 row pagination, category labels/colors, multi-period chart selection, explicit timeframe units, and pointer cursors.
 - [x] Standardized route components and filenames: Dashboard, TransactionsPage, and CategoriesPage.
