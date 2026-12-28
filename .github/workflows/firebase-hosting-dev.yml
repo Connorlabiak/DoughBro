@@ -1,0 +1,39 @@
+name: Deploy frontend to dev
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Frontend/React/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: Frontend/React
+
+      - name: Build frontend for dev
+        run: npm run build:dev
+        working-directory: Frontend/React
+
+      - name: Deploy dev Hosting site
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DOUHGBRO_DEV }}
+          projectId: doughbro
+          target: dev-site
+          channelId: live
+          entryPoint: .
