@@ -31,7 +31,7 @@ Before modifying, creating, or deleting ANY files for a task:
 2. **Never Touch Main/Master:** Never apply code changes directly on `master`.
 3. **Automatic Task Branching:** 
    - If currently on `master`, automatically create and switch to a new branch BEFORE writing code:
-     `git checkout -b feature/<short-descriptive-task-name>` (or `fix/<bug-name>`).
+     `git checkout -b feature/<short-descriptive-task-name>` (or `fix/<bug-name>` or `infra/<change>`).
    - Example: For adding category API endpoints, create `feature/category-endpoints`.
 4. **Automated Staging & Commit:**
    - Once the task is complete, stage the changed files and commit with a Conventional Commit message:
