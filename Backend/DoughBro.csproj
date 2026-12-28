@@ -7,6 +7,7 @@
     <UserSecretsId>5073163c-82fa-4047-9241-ed670a621a1f</UserSecretsId>
     <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
     <DockerfileContext>.</DockerfileContext>
+	<DockerfileRunArguments>-v "$(SolutionDir)secrets:/app/secrets:ro"</DockerfileRunArguments>
   </PropertyGroup>
 
   <ItemGroup>

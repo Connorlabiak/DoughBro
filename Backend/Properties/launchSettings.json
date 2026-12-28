@@ -15,7 +15,6 @@
       "publishAllPorts": true,
       "useSSL": false,
       "httpPort": 8080,
-      "DockerfileRunArguments": "-v \"C:\\Keys\\doughbro-dev-key.json:/app/secrets/doughbro-dev-key.json:ro\""
     }
   },
   "$schema": "https://schemastore.org"
