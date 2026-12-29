@@ -3,6 +3,11 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Fixed average-per-division to use the selected end date rather than the inclusive transaction-filter boundary.
+- [x] Fixed summary card heights, aligned average controls, made division inputs editable when cleared, and added outside-click menu dismissal.
+- [x] Reworked the second dashboard card to show net average per selectable time division and tightened the first two cards.
+- [x] Replaced dashboard spending pace with a colorful, draggable category strip that filters dashboard statistics.
+- [x] Added dashboard date presets and a floating custom range pane, and refined first-card wording for custom periods and net gains.
 - [x] Added separate GitHub Actions deployments for dev on master pushes and manually triggered production frontend deploys, using checked-in Firebase config files and environment-specific deploy credentials.
 - [x] Removed dashboard customization, applied multi-subperiod selection across all analytics, and corrected timeline spacing and week-of-Monday labels.
 - [x] Fixed dashboard KPI styling and net-spend refund calculations; added 20–100 row pagination, category labels/colors, multi-period chart selection, explicit timeframe units, and pointer cursors.
