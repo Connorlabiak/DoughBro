@@ -17,7 +17,7 @@ namespace DoughBro.src.Services.Interfaces
         /// <param name="userId">The authenticated Firebase user ID.</param>
         /// <param name="limit">The maximum number of transactions to return.</param>
         /// <returns>The user's transactions as DTOs.</returns>
-        Task<IEnumerable<TransactionDto>> GetAllTransactionsAsync(string userId, int limit);
+        Task<IEnumerable<TransactionDto>> GetAllTransactionsAsync(string userId, int limit, string? startDate = null, string? endDate = null);
 
         /// <summary>
         /// Updates the editable fields and category assigned to a transaction.

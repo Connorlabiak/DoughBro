@@ -1,15 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { signOut } from "firebase/auth";
 import { useNavigate } from "react-router-dom";
 import { auth } from "@/firebase/firebase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import TotalCard from "@/components/TotalCard";
+import AverageCard from "@/components/AverageCard";
+import ComparisonCard from "@/components/ComparisonCard";
+import CategoryBar from "@/components/CategoryBar";
+import { categoryForValue, categoryName, isHiddenCategory, isIncludedCategory, isUnsortedCategory, transactionCategoryId } from "@/lib/dashboardCategories";
 import { getCategories } from "@/services/categoryService";
-import { getTransactions } from "@/services/transactionService";
+import { getTransactions, getTransactionsInRange } from "@/services/transactionService";
 import { cn } from "@/lib/utils";
 import type { Category, Transaction } from "@/types/api";
 
 type Period = "week" | "month" | "year";
+type RangeUnit = Period | "day";
 type ChartMode = "daily" | "cumulative";
 type SortMode = "spend" | "change" | "alphabetical";
 type ChartPoint = { key: string; label: string; amount: number; cumulative: number; date: Date };
@@ -21,6 +27,29 @@ const COLOR_SET = ["#59745b", "#d4a64b", "#7297aa", "#bd7558", "#8175a6", "#7c9d
 function localDate(value: string) {
     const [year, month, day] = value.slice(0, 10).split("-").map(Number);
     return new Date(year, month - 1, day);
+}
+
+function dateInputValue(date: Date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function subtractRange(date: Date, amount: number, unit: RangeUnit) {
+    const result = new Date(date);
+    if (unit === "day") result.setDate(result.getDate() - amount);
+    if (unit === "week") result.setDate(result.getDate() - amount * 7);
+    if (unit === "month") result.setMonth(result.getMonth() - amount);
+    if (unit === "year") result.setFullYear(result.getFullYear() - amount);
+    return result;
+}
+
+function durationLabel(start: Date, end: Date) {
+    let years = end.getFullYear() - start.getFullYear();
+    let months = end.getMonth() - start.getMonth();
+    let days = end.getDate() - start.getDate();
+    if (days < 0) { months -= 1; days += new Date(end.getFullYear(), end.getMonth(), 0).getDate(); }
+    if (months < 0) { years -= 1; months += 12; }
+    const parts = [years ? `${years} ${years === 1 ? "year" : "years"}` : "", months ? `${months} ${months === 1 ? "month" : "months"}` : "", days ? `${days} ${days === 1 ? "day" : "days"}` : ""].filter(Boolean);
+    return parts.join(", ");
 }
 
 function startOfPeriod(date: Date, period: Period) {
@@ -47,13 +76,6 @@ function periodEnd(start: Date, period: Period) {
     return shiftPeriod(start, period, 1);
 }
 
-function periodName(start: Date, period: Period, offset: number) {
-    if (offset === 0) return "This " + period;
-    if (period === "year") return String(start.getFullYear());
-    if (period === "month") return start.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-    return `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
-}
-
 function isWithin(date: Date, start: Date, end: Date) {
     return date >= start && date < end;
 }
@@ -64,22 +86,11 @@ function money(value: number, compact = false) {
         currency: "USD",
         maximumFractionDigits: compact && Math.abs(value) >= 1000 ? 0 : 2,
         notation: compact && Math.abs(value) >= 10000 ? "compact" : "standard",
-    }).format(value);
+    }).format(Math.abs(value));
 }
 
 function spendTotal(transactions: Transaction[]) {
     return transactions.reduce((sum, transaction) => sum + transaction.amount, 0);
-}
-
-function categoryForValue(value: string | null | undefined, categories: Category[]) {
-    if (!value || value.trim() === "" || ["unsorted", "uncategorized"].includes(value.toLowerCase())) return undefined;
-    return categories.find((category) => category.id === value)
-        ?? categories.find((category) => category.name.toLowerCase() === value.toLowerCase());
-}
-
-function categoryName(value: string | null | undefined, categories: Category[]) {
-    if (!value || value.trim() === "" || ["unsorted", "uncategorized"].includes(value.toLowerCase())) return "Unsorted";
-    return categoryForValue(value, categories)?.name ?? value.replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function fallbackCategoryColor(value: string, index: number) {
@@ -88,9 +99,9 @@ function fallbackCategoryColor(value: string, index: number) {
     return COLOR_SET[hash % COLOR_SET.length] ?? COLOR_SET[index % COLOR_SET.length];
 }
 
-function periodTransactions(transactions: Transaction[], start: Date, period: Period) {
+function periodTransactions(transactions: Transaction[], start: Date, period: Period, excludedCategoryIds: Set<string>, categories: Category[]) {
     const end = periodEnd(start, period);
-    return transactions.filter((transaction) => isWithin(localDate(transaction.date), start, end));
+    return transactions.filter((transaction) => isWithin(localDate(transaction.date), start, end) && isIncludedCategory(transaction.category, categories, excludedCategoryIds));
 }
 
 function buildPoints(transactions: Transaction[], start: Date, period: Period): ChartPoint[] {
@@ -147,11 +158,24 @@ export default function Dashboard() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [period, setPeriod] = useState<Period>("month");
-    const [offset, setOffset] = useState(0);
+    const [rangeUnit, setRangeUnit] = useState<RangeUnit>("month");
+    const [rangeCount, setRangeCount] = useState(12);
+    const [rangeCountDraft, setRangeCountDraft] = useState("12");
+    const [customRange, setCustomRange] = useState(false);
+    const [showRangeOptions, setShowRangeOptions] = useState(false);
+    const [rangeMode, setRangeMode] = useState<"relative" | "dates">("relative");
+    const [divisionUnit, setDivisionUnit] = useState<RangeUnit>("month");
+    const [endDate, setEndDate] = useState(() => dateInputValue(new Date()));
+    const [startDate, setStartDate] = useState(() => dateInputValue(subtractRange(new Date(), 12, "month")));
+    const [activePreset, setActivePreset] = useState<string | null>("1Y");
     const [averageWindow, setAverageWindow] = useState(3);
+    const rangeMenuAreaRef = useRef<HTMLDivElement>(null);
     const [chartMode, setChartMode] = useState<ChartMode>("daily");
     const [sortMode, setSortMode] = useState<SortMode>("spend");
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+    const [excludedCategoryIds, setExcludedCategoryIds] = useState<Set<string>>(() => new Set());
+    const [rangeData, setRangeData] = useState<{ start: string; end: string; items: Transaction[] } | null>(null);
+    const [comparisonHasUnsorted, setComparisonHasUnsorted] = useState(false);
     const [selectedPoints, setSelectedPoints] = useState<Set<string>>(() => new Set());
     const [transactionPage, setTransactionPage] = useState(1);
     const [pageSize, setPageSize] = useState(20);
@@ -169,10 +193,40 @@ export default function Dashboard() {
         }).finally(() => setIsLoading(false));
     }, []);
 
-    const start = useMemo(() => shiftPeriod(startOfPeriod(new Date(), period), period, offset), [period, offset]);
-    const end = useMemo(() => periodEnd(start, period), [start, period]);
-    const firstTransactionDate = useMemo(() => transactions.length ? Math.min(...transactions.map((transaction) => localDate(transaction.date).getTime())) : Number.POSITIVE_INFINITY, [transactions]);
-    const periodItems = useMemo(() => periodTransactions(transactions, start, period), [transactions, start, period]);
+    useEffect(() => {
+        let cancelled = false;
+        if (!startDate || !endDate || startDate > endDate) return;
+        void getTransactionsInRange(startDate, endDate).then((items) => {
+            if (!cancelled) setRangeData({ start: startDate, end: endDate, items });
+        }).catch(() => { if (!cancelled) setRangeData(null); });
+        return () => { cancelled = true; };
+    }, [startDate, endDate]);
+
+    useEffect(() => {
+        const closeOnOutsidePointer = (event: PointerEvent) => {
+            const target = event.target;
+            if (!(target instanceof Node)) return;
+            if (rangeMenuAreaRef.current && !rangeMenuAreaRef.current.contains(target)) setShowRangeOptions(false);
+        };
+        document.addEventListener("pointerdown", closeOnOutsidePointer);
+        return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
+    }, []);
+
+    const start = useMemo(() => localDate(startDate), [startDate]);
+    const end = useMemo(() => { const date = localDate(endDate); date.setDate(date.getDate() + 1); return date; }, [endDate]);
+    const firstTransactionDate = useMemo(() => {
+        const eligible = transactions.filter((transaction) => !isHiddenCategory(transaction.category, categories) && !isUnsortedCategory(transaction.category, categories));
+        return eligible.length ? Math.min(...eligible.map((transaction) => localDate(transaction.date).getTime())) : Number.POSITIVE_INFINITY;
+    }, [transactions, categories]);
+    const selectedRangeItems = useMemo(() => {
+        const items = rangeData?.start === startDate && rangeData.end === endDate ? rangeData.items : transactions;
+        return items.filter((transaction) => isWithin(localDate(transaction.date), start, end));
+    }, [rangeData, startDate, endDate, transactions, start, end]);
+    const hasUnsortedInRange = selectedRangeItems.some((transaction) => isUnsortedCategory(transaction.category, categories));
+    const visiblePeriodItems = useMemo(() => selectedRangeItems.filter((transaction) =>
+        !isHiddenCategory(transaction.category, categories) && !excludedCategoryIds.has(transactionCategoryId(transaction.category, categories))
+    ), [selectedRangeItems, categories, excludedCategoryIds]);
+    const periodItems = useMemo(() => visiblePeriodItems.filter((transaction) => isIncludedCategory(transaction.category, categories, excludedCategoryIds)), [visiblePeriodItems, categories, excludedCategoryIds]);
     const basePoints = useMemo(() => buildPoints(periodItems, start, period), [periodItems, start, period]);
     const selectedDatePoints = basePoints.filter((point) => selectedPoints.has(point.key));
     const selectedPointIndexes = selectedDatePoints.map((point) => basePoints.findIndex((basePoint) => basePoint.key === point.key));
@@ -182,19 +236,10 @@ export default function Dashboard() {
     const pastTotals = useMemo(() => Array.from({ length: averageWindow }, (_, index) => {
         const priorStart = shiftPeriod(start, period, -(index + 1));
         return periodEnd(priorStart, period).getTime() > firstTransactionDate
-            ? spendTotal(transactionsForPointIndexes(periodTransactions(transactions, priorStart, period), priorStart, period, selectedPointIndexes))
+            ? spendTotal(transactionsForPointIndexes(periodTransactions(transactions, priorStart, period, excludedCategoryIds, categories), priorStart, period, selectedPointIndexes))
             : null;
-    }).filter((amount): amount is number => amount !== null), [transactions, start, period, averageWindow, firstTransactionDate, selectedPoints]);
+    }).filter((amount): amount is number => amount !== null), [transactions, start, period, averageWindow, firstTransactionDate, selectedPoints, excludedCategoryIds, categories]);
     const rollingAverage = pastTotals.length ? pastTotals.reduce((sum, amount) => sum + amount, 0) / pastTotals.length : 0;
-    const longTotals = useMemo(() => Array.from({ length: 12 }, (_, index) => {
-        const priorStart = shiftPeriod(start, period, -(index + 1));
-        return periodEnd(priorStart, period).getTime() > firstTransactionDate
-            ? spendTotal(transactionsForPointIndexes(periodTransactions(transactions, priorStart, period), priorStart, period, selectedPointIndexes))
-            : null;
-    }).filter((amount): amount is number => amount !== null), [transactions, start, period, firstTransactionDate, selectedPoints]);
-    const yearAverage = longTotals.reduce((sum, amount) => sum + amount, 0) / (longTotals.length || 1);
-    const averageDelta = currentTotal - rollingAverage;
-    const annualDelta = currentTotal - yearAverage;
     const currentCategoryTotals = useMemo(() => {
         const totals = new Map<string, number>();
         for (const transaction of analyticsTransactions) {
@@ -212,11 +257,7 @@ export default function Dashboard() {
             const previous = Array.from({ length: averageWindow }, (_, periodIndex) => {
                 const priorStart = shiftPeriod(start, period, -(periodIndex + 1));
                 return periodEnd(priorStart, period).getTime() > firstTransactionDate
-                    ? spendTotal(transactionsForPointIndexes(periodTransactions(transactions, priorStart, period), priorStart, period, selectedPointIndexes).filter((item) => {
-                        const matchedCategory = categoryForValue(item.category, categories);
-                        const itemId = matchedCategory?.id ?? (categoryName(item.category, categories) === "Unsorted" ? "unsorted" : item.category ?? "unsorted");
-                        return itemId === id;
-                    }))
+                    ? spendTotal(transactionsForPointIndexes(periodTransactions(transactions, priorStart, period, excludedCategoryIds, categories), priorStart, period, selectedPointIndexes).filter((item) => transactionCategoryId(item.category, categories) === id))
                     : null;
             }).filter((amount): amount is number => amount !== null);
             const average = previous.reduce((sum, value) => sum + value, 0) / (previous.length || 1);
@@ -225,17 +266,17 @@ export default function Dashboard() {
         if (sortMode === "alphabetical") return summaries.sort((a, b) => a.name.localeCompare(b.name));
         if (sortMode === "change") return summaries.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
         return summaries.sort((a, b) => b.amount - a.amount);
-    }, [categories, currentCategoryTotals, transactions, start, period, averageWindow, currentTotal, sortMode, firstTransactionDate, selectedPoints]);
+    }, [categories, currentCategoryTotals, transactions, start, period, averageWindow, currentTotal, sortMode, firstTransactionDate, selectedPoints, excludedCategoryIds]);
     const categoryScale = Math.max(1, ...categorySummaries.map((category) => Math.abs(category.amount)));
 
-    const filteredTransactions = useMemo(() => analyticsTransactions.filter((transaction) => {
+    const filteredTransactions = useMemo(() => transactionsForPointIndexes(visiblePeriodItems, start, period, selectedPointIndexes).filter((transaction) => {
         const matchedCategory = categoryForValue(transaction.category, categories);
         const transactionCategoryId = matchedCategory?.id ?? (categoryName(transaction.category, categories) === "Unsorted" ? "unsorted" : transaction.category ?? "unsorted");
         const matchesCategory = !selectedCategory || transactionCategoryId === selectedCategory;
         const matchesSource = source === "all" || transaction.origin.toLowerCase() === source;
         const haystack = `${transaction.name} ${transaction.merchantName ?? ""} ${transaction.description ?? ""}`.toLowerCase();
         return matchesCategory && matchesSource && haystack.includes(query.toLowerCase());
-    }).sort((a, b) => localDate(b.date).getTime() - localDate(a.date).getTime()), [analyticsTransactions, categories, selectedCategory, source, query]);
+    }).sort((a, b) => localDate(b.date).getTime() - localDate(a.date).getTime()), [visiblePeriodItems, start, period, selectedPoints, categories, selectedCategory, source, query]);
     const transactionPageCount = Math.max(1, Math.ceil(filteredTransactions.length / pageSize));
     const currentTransactionPage = Math.min(transactionPage, transactionPageCount);
     const visibleTransactions = filteredTransactions.slice((currentTransactionPage - 1) * pageSize, currentTransactionPage * pageSize);
@@ -245,12 +286,36 @@ export default function Dashboard() {
         else next.add(key);
         return next;
     });
-    useEffect(() => setTransactionPage(1), [query, source, selectedCategory, selectedPoints, period, offset]);
+    useEffect(() => setTransactionPage(1), [query, source, selectedCategory, selectedPoints, period, startDate, endDate, excludedCategoryIds]);
 
-    const elapsed = Math.min(1, Math.max(0, (Date.now() - start.getTime()) / (end.getTime() - start.getTime())));
-    const expectedAtPace = rollingAverage * elapsed;
-    const paceAhead = currentTotal > expectedAtPace;
-    const currentPeriod = offset === 0;
+    const irregularRange = customRange || rangeMode === "dates";
+    const rangeLead = endDate !== dateInputValue(new Date()) ? `From ${start.toLocaleDateString()} to ${localDate(endDate).toLocaleDateString()}`
+        : activePreset === "1Y" ? "Over the past year"
+            : activePreset === "YTD" ? "Year to date"
+            : activePreset === "MTD" ? "Month to date"
+        : rangeUnit === "day" && rangeCount === 1 ? "Over the past day"
+        : rangeUnit === "year" && rangeCount === 1 ? "Over the past year"
+            : rangeUnit === "month" && rangeCount === 1 ? "Over the past month"
+                : rangeUnit === "week" && rangeCount === 1 ? "Over the past week"
+                    : `Over the past ${rangeCount} ${rangeUnit}${rangeCount === 1 ? "" : "s"}`;
+    const spendingVerb = currentTotal < 0 ? "made" : "spent";
+    const firstCardLead = irregularRange ? `You've ${spendingVerb}` : `${rangeLead}, you've ${spendingVerb}`;
+    const applyPreset = (preset: string) => {
+        const today = new Date();
+        const endValue = dateInputValue(today);
+        let nextStart = today;
+        let count = 1;
+        let unit: RangeUnit = "day";
+        if (preset === "1W") { count = 1; unit = "week"; }
+        if (preset === "1M") { count = 1; unit = "month"; }
+        if (preset === "3M") { count = 3; unit = "month"; }
+        if (preset === "1Y") { count = 12; unit = "month"; }
+        if (preset === "YTD") { nextStart = new Date(today.getFullYear(), 0, 1); unit = "year"; count = today.getMonth() + 1; }
+        if (preset === "MTD") { nextStart = new Date(today.getFullYear(), today.getMonth(), 1); unit = "month"; count = 1; }
+        if (preset !== "YTD" && preset !== "MTD") nextStart = subtractRange(today, count, unit);
+        setRangeUnit(unit); setRangeCount(count); setRangeCountDraft(String(count)); setStartDate(dateInputValue(nextStart)); setEndDate(endValue);
+        setRangeMode("relative"); setCustomRange(false); setActivePreset(preset); setSelectedPoints(new Set());
+    };
     const subperiodUnit = period === "year" ? "month" : period === "month" ? "week" : "day";
     const selectedRangeLabel = selectedPoints.size > 0 ? `${selectedPoints.size} selected ${subperiodUnit}${selectedPoints.size === 1 ? "" : "s"}` : period;
     const windowLabel = period === "week" ? "daily" : period === "month" ? "weekly" : "monthly";
@@ -279,22 +344,41 @@ export default function Dashboard() {
 
             <main className="mx-auto max-w-7xl space-y-6 px-5 py-8 sm:px-8 sm:py-10">
                 <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
-                    <div><p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#879283]">Your money, in perspective testing!</p><h1 className="text-3xl font-semibold tracking-[-0.045em] sm:text-4xl">Spending dashboard</h1><p className="mt-2 text-sm text-[#7b8479]">A clear view of where your money goes.</p></div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex rounded-xl border border-[#e3e6dd] bg-white p-1">{PERIODS.map((item) => <button key={item} type="button" onClick={() => { setPeriod(item); setOffset(0); setSelectedPoints(new Set()); }} className={`rounded-lg px-4 py-2 text-xs font-semibold capitalize transition ${period === item ? "bg-[#31483a] text-white" : "text-[#748071] hover:bg-[#f2f4ef]"}`}>{item}</button>)}</div>
-                        <div className="flex items-center gap-1 rounded-xl border border-[#e3e6dd] bg-white p-1"><button type="button" aria-label="Previous period" onClick={() => { setOffset((value) => value - 1); setSelectedPoints(new Set()); }} className="grid size-9 place-items-center rounded-lg text-lg hover:bg-[#f2f4ef]">‹</button><span className="min-w-28 px-2 text-center text-xs font-semibold">{periodName(start, period, offset)}</span><button type="button" aria-label="Next period" disabled={offset >= 0} onClick={() => { setOffset((value) => Math.min(0, value + 1)); setSelectedPoints(new Set()); }} className="grid size-9 place-items-center rounded-lg text-lg hover:bg-[#f2f4ef] disabled:opacity-30">›</button><button type="button" disabled={offset === 0} onClick={() => { setOffset(0); setSelectedPoints(new Set()); }} className="mr-1 rounded-lg px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-[#55715a] disabled:text-[#c1c8bd]">Today</button></div>
+                    <div><h1 className="text-3xl font-semibold tracking-[-0.045em] sm:text-4xl">Spending dashboard</h1><p className="mt-2 text-sm text-[#7b8479]">A clear view of where your money goes.</p></div>
+                    <div ref={rangeMenuAreaRef} className="relative flex flex-col items-start gap-2">
+                        <div className="flex items-center gap-0.5 rounded-full border border-[#e3e6dd] bg-white p-0.5 shadow-sm">
+                            {["1D", "1W", "1M", "3M", "1Y", "YTD", "MTD"].map((preset) => (<button key={preset} type="button" onClick={() => applyPreset(preset)} className={`rounded-full px-2.5 py-3 text-sm font-semibold leading-none transition ${activePreset === preset ? "bg-[#31483a] text-white" : "text-[#748071] hover:bg-[#f2f4ef]" }`} > {preset} </button> ))}
+                            <button type="button" aria-label="More date and grouping options" aria-expanded={showRangeOptions} onClick={() => setShowRangeOptions((open) => !open)} className={`grid size-6 place-items-center rounded-full transition ${showRangeOptions ? "bg-[#eef2eb] text-[#31483a]" : "text-[#748071] hover:bg-[#f2f4ef]" }`} >
+                                <svg xmlns="http://w3.org" viewBox="0 0 24 24" fill="currentColor" className="size-4" > <circle cx="5" cy="12" r="2.5" /> <circle cx="12" cy="12" r="2.5" /> <circle cx="19" cy="12" r="2.5" /> </svg>
+                            </button>
+                        </div>
+
+                        {showRangeOptions && <div className="absolute right-0 top-full z-50 mt-2 w-[min(26rem,calc(100vw-2rem))] rounded-2xl border border-[#e3e6dd] bg-white p-4 shadow-xl">
+                            <p className="text-sm font-semibold">Customize time period</p>
+                            <div className="mt-3 flex rounded-xl bg-[#f2f4ef] p-1"><button type="button" onClick={() => { setRangeMode("relative"); setCustomRange(true); setActivePreset(null); }} className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold ${rangeMode === "relative" ? "bg-white shadow-sm" : "text-[#7d877a]"}`}>Duration</button><button type="button" onClick={() => { setRangeMode("dates"); setCustomRange(true); setActivePreset(null); }} className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold ${rangeMode === "dates" ? "bg-white shadow-sm" : "text-[#7d877a]"}`}>Start and end date</button></div>
+                            <div className="mt-4"><p className="mb-2 text-xs font-medium text-[#657063]">Subdivision Size</p><div className="grid grid-cols-4 rounded-xl border border-[#e3e6dd] bg-[#f7f8f4] p-1">{(["day", "week", "month", "year"] as RangeUnit[]).map((unit) => <button key={unit} type="button" aria-pressed={divisionUnit === unit} onClick={() => { setDivisionUnit(unit); setRangeUnit(unit); if (rangeMode === "relative") setStartDate(dateInputValue(subtractRange(localDate(endDate), rangeCount, unit))); setCustomRange(true); setActivePreset(null); }} className={`rounded-lg px-2 py-2 text-xs font-semibold capitalize ${divisionUnit === unit ? "bg-[#31483a] text-white shadow-sm" : "text-[#748071] hover:bg-white"}`}>{unit}</button>)}</div></div>
+                            {rangeMode === "relative" ? <label className="mt-3 flex items-center justify-between gap-3 text-xs font-medium text-[#657063]">Time Period Size<input aria-label="Time period size in subdivisions" type="number" min="1" max="120" placeholder="1" value={rangeCountDraft} onChange={(event) => { const value = event.target.value; setRangeCountDraft(value); if (!value) return; const count = Number(value); if (!Number.isInteger(count) || count < 1 || count > 120) return; setRangeCount(count); setRangeUnit(divisionUnit); setStartDate(dateInputValue(subtractRange(localDate(endDate), count, divisionUnit))); setCustomRange(true); setActivePreset(null); setSelectedPoints(new Set()); }} onBlur={() => { if (!rangeCountDraft) setRangeCountDraft(String(rangeCount)); }} className="w-24 rounded-lg border border-[#e1e5dc] px-3 py-2 text-xs text-[#31483a]" /></label> : <div className="mt-3 grid grid-cols-2 gap-3"><label className="text-xs font-medium text-[#657063]">Start date<input aria-label="Start date" type="date" value={startDate} max={endDate} onChange={(event) => { setStartDate(event.target.value); setCustomRange(true); setActivePreset(null); setSelectedPoints(new Set()); }} className="mt-1 w-full rounded-lg border border-[#e1e5dc] px-2 py-2 text-xs text-[#31483a]" /></label><label className="text-xs font-medium text-[#657063]">End date<input aria-label="End date" type="date" value={endDate} min={startDate} max={dateInputValue(new Date())} onChange={(event) => { setEndDate(event.target.value); setCustomRange(true); setActivePreset(null); setSelectedPoints(new Set()); }} className="mt-1 w-full rounded-lg border border-[#e1e5dc] px-2 py-2 text-xs text-[#31483a]" /></label></div>}
+                        </div>}
                     </div>
                 </div>
 
                 {error && <SectionCard><p role="alert" className="text-sm font-medium text-[#a6483c]">{error}</p></SectionCard>}
-                {isLoading ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <div key={i} className="h-36 animate-pulse rounded-[1.35rem] bg-white" />)}</div> : <>
+                {isLoading ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_2fr]">{Array.from({ length: 3 }, (_, i) => <div key={i} className="h-36 animate-pulse rounded-[1.35rem] bg-white" />)}</div> : <>
                     {sections.map((section) => {
-                        if (section === "summary") return <div key={section} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                            <SectionCard className="bg-[#31483a] text-white"><p className="text-xs font-medium text-white/70">{selectedPoints.size ? `Net spend · ${selectedRangeLabel}` : `Total net spend · ${period}`}</p><p className="mt-3 text-3xl font-semibold tracking-tight">{money(currentTotal)}</p><p className="mt-2 text-xs text-white/70">{periodName(start, period, offset)} · {analyticsTransactions.length} transactions</p></SectionCard>
-                            <SectionCard><div className="flex items-start justify-between gap-2"><p className="text-xs font-medium text-[#879083]">{averageWindow}-{period} avg{selectedPoints.size ? ` · ${selectedRangeLabel}` : ""}</p><label className="flex items-center gap-1 text-[10px] text-[#899286]">Periods<select aria-label="Average sample size" value={averageWindow} onChange={(event) => setAverageWindow(Number(event.target.value))} className="rounded-lg border border-[#e1e5dc] bg-white px-1.5 py-1 text-xs text-[#31483a]">{[3, 4, 6, 9, 12].map((n) => <option key={n} value={n}>{n}</option>)}</select></label></div><p className="mt-3 text-3xl font-semibold tracking-tight">{money(rollingAverage)}</p><p className="mt-2 text-xs text-[#879083]">Previous {averageWindow} {period}{averageWindow === 1 ? "" : "s"}{pastTotals.length < averageWindow ? ` · ${pastTotals.length} available` : ""}</p></SectionCard>
-                            <SectionCard><p className="text-xs font-medium text-[#879083]">Change vs. {averageWindow}-{period} avg{selectedPoints.size ? ` · ${selectedRangeLabel}` : ""}</p><p className={`mt-3 text-3xl font-semibold tracking-tight ${averageDelta > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>{averageDelta > 0 ? "+" : ""}{money(averageDelta)}</p><p className="mt-2 text-xs text-[#879083]">{rollingAverage ? `${averageDelta > 0 ? "+" : ""}${(averageDelta / Math.abs(rollingAverage) * 100).toFixed(1)}%` : "No previous period data"} vs. average net spend</p></SectionCard>
-                            <SectionCard><p className="text-xs font-medium text-[#879083]">Change vs. 12-{period} avg{selectedPoints.size ? ` · ${selectedRangeLabel}` : ""}</p><p className={`mt-3 text-3xl font-semibold tracking-tight ${annualDelta > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>{annualDelta > 0 ? "+" : ""}{money(annualDelta)}</p><p className="mt-2 text-xs text-[#879083]">{yearAverage ? `${annualDelta > 0 ? "+" : ""}${(annualDelta / Math.abs(yearAverage) * 100).toFixed(1)}%` : "No history yet"} vs. average net spend{longTotals.length < 12 ? ` · ${longTotals.length} available` : ""}</p></SectionCard>
-                        </div>{currentPeriod && selectedPoints.size === 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e3e7df] bg-[#eef2eb] px-4 py-3"><span className="text-xs font-semibold">Spending pace · this {period}</span><span className={`text-xs font-medium ${paceAhead ? "text-[#a65c46]" : "text-[#557d5c]"}`}>{currentTotal === 0 ? "No spending recorded yet" : `${money(currentTotal)} net spent · ${elapsed < 0.02 ? "period just started" : `${money(Math.abs(currentTotal - expectedAtPace))} ${paceAhead ? "ahead of" : "under"} pace`}`}</span></div>}</div>;
+                        if (section === "summary") return <div key={section} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
+                            <TotalCard heading={selectedPoints.size ? `Net ${spendingVerb} · ${selectedRangeLabel}` : firstCardLead}
+                                amount={money(currentTotal)}
+                                detail={irregularRange ? endDate !== dateInputValue(new Date()) ? `${rangeLead}, ${durationLabel(start, localDate(endDate))}` : `Since ${start.toLocaleDateString()}${durationLabel(start, localDate(endDate)) ? `, ${durationLabel(start, localDate(endDate))}` : ""}` : `(Since ${start.toLocaleDateString()})`} />
+                            <AverageCard total={currentTotal} startDate={startDate} endDate={endDate} />
+                            <ComparisonCard startDate={startDate} endDate={endDate} baseUnit={rangeUnit} baseCount={rangeCount} preset={activePreset}
+                                isIncluded={(transaction) => isIncludedCategory(transaction.category, categories, excludedCategoryIds)}
+                                isUnsorted={(transaction) => isUnsortedCategory(transaction.category, categories)} onUnsortedChange={setComparisonHasUnsorted} />
+                     </div>
+                            {(hasUnsortedInRange || comparisonHasUnsorted) && <div role="status" className="rounded-xl border border-[#edc9c0] bg-[#fff4f0] px-4 py-2.5 text-sm font-medium text-[#a6483c]">
+                                This range includes unsorted transactions. Sort transactions in this range for them to be included in calculations
+                            </div>}
+                            <CategoryBar categories={categories} excludedIds={excludedCategoryIds} onChange={setExcludedCategoryIds} />
+                        </div>;
                         if (section === "chart") return <SectionCard key={section}>
                             <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#8a9486]">Spending rhythm · {period}</p><h2 className="mt-1 text-lg font-semibold">{period === "week" ? "Daily net spending" : period === "month" ? "Weekly net spending" : "Monthly net spending"}</h2></div><div className="flex rounded-lg bg-[#f2f4ef] p-1"><button type="button" onClick={() => setChartMode("daily")} className={`rounded-md px-3 py-2 text-xs font-semibold ${chartMode === "daily" ? "bg-white shadow-sm" : "text-[#828a7f]"}`}>By {windowLabel}</button><button type="button" onClick={() => setChartMode("cumulative")} className={`rounded-md px-3 py-2 text-xs font-semibold ${chartMode === "cumulative" ? "bg-white shadow-sm" : "text-[#828a7f]"}`}>Cumulative {period}</button></div></div>
                             {points.every((point) => point.amount === 0) ? <div className="grid min-h-56 place-items-center rounded-xl bg-[#f7f8f4] text-center"><div><p className="text-sm font-semibold">No spending in this {period} yet</p><p className="mt-1 text-xs text-[#90988c]">Once transactions arrive, you’ll see your spending rhythm here.</p></div></div> : <div className="overflow-x-auto rounded-xl bg-[#f8f9f6] p-3 sm:p-5"><div className="relative h-56 min-w-[900px] sm:h-64"><div className="absolute inset-0 flex flex-col justify-between pb-7 pt-2 text-[10px] text-[#9ba296]">{[1, 0, -1].map((part) => <div key={part} className="relative border-t border-dashed border-[#e1e5dc] pl-1">{money(chartMax * part, true)}</div>)}</div><svg role="img" aria-label={`${chartMode === "daily" ? "Net spending" : "Cumulative net spending"} by ${period === "week" ? "day" : period === "month" ? "week" : "month"}`} viewBox="0 0 100 108" preserveAspectRatio="none" className="absolute inset-x-8 top-2 h-[calc(100%-2rem)] w-[calc(100%-4rem)] overflow-visible">

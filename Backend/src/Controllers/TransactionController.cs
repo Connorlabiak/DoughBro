@@ -31,14 +31,18 @@ namespace DoughBro.src.Controllers
         }
 
         [HttpGet("get")]
-        public async Task<IActionResult> GetTransactions([FromQuery] int limit = 50)
+        public async Task<IActionResult> GetTransactions([FromQuery] int limit = 50, [FromQuery] string? startDate = null, [FromQuery] string? endDate = null)
         {
             string? userId = User.GetUserId();
             if (userId is null)
             {
                 return Unauthorized("User ID not found in claims");
             }
-            IEnumerable<TransactionDto> transactions = await _transactionService.GetAllTransactionsAsync(userId, limit);
+            if (limit < 1 || (startDate is not null && !DateOnly.TryParseExact(startDate, "yyyy-MM-dd", out _)) ||
+                (endDate is not null && !DateOnly.TryParseExact(endDate, "yyyy-MM-dd", out _)) ||
+                (startDate is not null && endDate is not null && string.CompareOrdinal(startDate, endDate) > 0))
+                return BadRequest("Invalid transaction date range or limit.");
+            IEnumerable<TransactionDto> transactions = await _transactionService.GetAllTransactionsAsync(userId, limit, startDate, endDate);
             if (transactions is null)
             {
                 return StatusCode(500, new { message = "Failed to fetch transactions" });

@@ -103,9 +103,9 @@ namespace DoughBro.src.Services
             }
         }
 
-        public async Task<IEnumerable<TransactionDto>> GetAllTransactionsAsync(string userId, int limit)
+        public async Task<IEnumerable<TransactionDto>> GetAllTransactionsAsync(string userId, int limit, string? startDate = null, string? endDate = null)
         {
-            IEnumerable<TransactionModel> transactions = await _transactionRepository.GetAllTransactions(userId, limit);
+            IEnumerable<TransactionModel> transactions = await _transactionRepository.GetAllTransactions(userId, limit, startDate, endDate);
             return transactions.Select(transaction => new TransactionDto
             {
                 Id = transaction.Id,
