@@ -12,9 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -56,3 +56,10 @@ jobs:
           service: doughbro-backend-prod
           region: us-central1
           source: ./Backend
+          env_vars: |
+            ASPNETCORE_ENVIRONMENT=Production
+            Firebase__project_id=doughbro-prod
+            Plaid__ClientId=6a84f497c40624000e1c744c
+            Plaid__Environment=production
+          secrets: |
+            Plaid__Secret=Plaid__Secret:latest
