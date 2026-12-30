@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Extracted dashboard totals, averages, and comparisons into separate card components.
 - [x] Expanded the dashboard to three cards and extended the comparison divider through the selector area.
 - [x] Split the dashboard comparison card into current subdivision totals and historical average differences.
 - [x] Added a configurable dashboard comparison card with time division shortcuts, lookback and date ranges, and historical transaction retrieval.

@@ -67,7 +67,7 @@ function displayDate(date: Date) {
     return date.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "numeric" });
 }
 
-export default function DashboardComparisonCard({ startDate, endDate, baseUnit, baseCount, preset, isIncluded }: Props) {
+export default function ComparisonCard({ startDate, endDate, baseUnit, baseCount, preset, isIncluded }: Props) {
     const [unit, setUnit] = useState<Unit>("month");
     const [size, setSize] = useState(1);
     const [sizeDraft, setSizeDraft] = useState("1");

@@ -4,7 +4,9 @@ import { useNavigate } from "react-router-dom";
 import { auth } from "@/firebase/firebase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import DashboardComparisonCard from "@/components/DashboardComparisonCard";
+import TotalCard from "@/components/TotalCard";
+import AverageCard from "@/components/AverageCard";
+import ComparisonCard from "@/components/ComparisonCard";
 import { getCategories } from "@/services/categoryService";
 import { getTransactions } from "@/services/transactionService";
 import { cn } from "@/lib/utils";
@@ -36,35 +38,6 @@ function subtractRange(date: Date, amount: number, unit: RangeUnit) {
     if (unit === "month") result.setMonth(result.getMonth() - amount);
     if (unit === "year") result.setFullYear(result.getFullYear() - amount);
     return result;
-}
-
-function addRange(date: Date, amount: number, unit: RangeUnit) {
-    const result = new Date(date);
-    if (unit === "day") result.setDate(result.getDate() + amount);
-    if (unit === "week") result.setDate(result.getDate() + amount * 7);
-    if (unit === "month" || unit === "year") {
-        const day = result.getDate();
-        result.setDate(1);
-        if (unit === "month") result.setMonth(result.getMonth() + amount);
-        else result.setFullYear(result.getFullYear() + amount);
-        result.setDate(Math.min(day, new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate()));
-    }
-    return result;
-}
-
-function divisionCount(start: Date, end: Date, size: number, unit: RangeUnit) {
-    if (end <= start) return 1;
-    let count = 0;
-    let cursor = new Date(start);
-    while (count < 1200) {
-        const next = addRange(cursor, size, unit);
-        if (next <= cursor) break;
-        if (next > end) return Math.max(1, count + (end.getTime() - cursor.getTime()) / (next.getTime() - cursor.getTime()));
-        count += 1;
-        cursor = next;
-        if (cursor.getTime() === end.getTime()) break;
-    }
-    return Math.max(1, count);
 }
 
 function durationLabel(start: Date, end: Date) {
@@ -224,12 +197,7 @@ export default function Dashboard() {
     const [startDate, setStartDate] = useState(() => dateInputValue(subtractRange(new Date(), 12, "month")));
     const [activePreset, setActivePreset] = useState<string | null>("1Y");
     const [averageWindow, setAverageWindow] = useState(3);
-    const [averageDivisionUnit, setAverageDivisionUnit] = useState<RangeUnit>("month");
-    const [averageDivisionSize, setAverageDivisionSize] = useState(1);
-    const [showAverageOptions, setShowAverageOptions] = useState(false);
-    const [averageDivisionSizeDraft, setAverageDivisionSizeDraft] = useState("1");
     const rangeMenuAreaRef = useRef<HTMLDivElement>(null);
-    const averageMenuAreaRef = useRef<HTMLDivElement>(null);
     const [chartMode, setChartMode] = useState<ChartMode>("daily");
     const [sortMode, setSortMode] = useState<SortMode>("spend");
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -270,7 +238,6 @@ export default function Dashboard() {
             const target = event.target;
             if (!(target instanceof Node)) return;
             if (rangeMenuAreaRef.current && !rangeMenuAreaRef.current.contains(target)) setShowRangeOptions(false);
-            if (averageMenuAreaRef.current && !averageMenuAreaRef.current.contains(target)) setShowAverageOptions(false);
         };
         document.addEventListener("pointerdown", closeOnOutsidePointer);
         return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
@@ -286,9 +253,6 @@ export default function Dashboard() {
     const analyticsTransactions = useMemo(() => transactionsForPointIndexes(periodItems, start, period, selectedPointIndexes), [periodItems, start, period, selectedPoints]);
     const points = useMemo(() => buildPoints(analyticsTransactions, start, period), [analyticsTransactions, start, period]);
     const currentTotal = spendTotal(analyticsTransactions);
-    const averageDivisionCount = divisionCount(start, localDate(endDate), averageDivisionSize, averageDivisionUnit);
-    const averagePerDivision = currentTotal / averageDivisionCount;
-    const averageDivisionLabel = `Per ${averageDivisionSize === 1 ? "" : `${averageDivisionSize} `}${averageDivisionUnit}${averageDivisionSize === 1 ? "" : "s"}`;
     const pastTotals = useMemo(() => Array.from({ length: averageWindow }, (_, index) => {
         const priorStart = shiftPeriod(start, period, -(index + 1));
         return periodEnd(priorStart, period).getTime() > firstTransactionDate
@@ -428,9 +392,11 @@ export default function Dashboard() {
                 {isLoading ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_2fr]">{Array.from({ length: 3 }, (_, i) => <div key={i} className="h-36 animate-pulse rounded-[1.35rem] bg-white" />)}</div> : <>
                     {sections.map((section) => {
                         if (section === "summary") return <div key={section} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
-                            <SectionCard className="h-full min-h-36 bg-[#31483a] p-4 text-white sm:p-5"><p className="text-sm font-medium text-white/70">{selectedPoints.size ? `Net ${spendingVerb} · ${selectedRangeLabel}` : firstCardLead}</p><p className="mt-1 text-3xl font-semibold tracking-tight">{money(currentTotal)}</p><p className="mt-2 text-xs text-white/70">{irregularRange ? endDate !== dateInputValue(new Date()) ? `${rangeLead}, ${durationLabel(start, localDate(endDate))}` : `Since ${start.toLocaleDateString()}${durationLabel(start, localDate(endDate)) ? `, ${durationLabel(start, localDate(endDate))}` : ""}` : `(Since ${start.toLocaleDateString()})`}</p></SectionCard>
-                            <SectionCard className="relative flex h-full min-h-36 flex-col p-4 sm:p-5"><p className="text-sm font-medium text-[#879083]">On average, you've {currentTotal < 0 ? "made" : "spent"}</p><p className="mt-1 text-3xl font-semibold tracking-tight">{money(averagePerDivision)}</p><div className="mt-auto flex items-center justify-between gap-2 pt-2"><p className="text-base text-[#879083]">{averageDivisionLabel}</p><div ref={averageMenuAreaRef} className="relative flex items-center rounded-full border border-[#e3e6dd] bg-white p-0.5">{([{ unit: "day", label: "D" }, { unit: "week", label: "W" }, { unit: "month", label: "M" }, { unit: "year", label: "Y" }] as const).map(({ unit, label }) => <button key={unit} type="button" aria-label={`Average per ${unit}`} aria-pressed={averageDivisionUnit === unit && averageDivisionSize === 1} onClick={() => { setAverageDivisionUnit(unit); setAverageDivisionSize(1); setAverageDivisionSizeDraft("1"); }} className={`size-7 rounded-full text-[10px] font-semibold ${averageDivisionUnit === unit && averageDivisionSize === 1 ? "bg-[#31483a] text-white" : "text-[#748071] hover:bg-[#f2f4ef]"}`}>{label}</button>)}<button type="button" aria-label="Customize average division" aria-expanded={showAverageOptions} onClick={() => setShowAverageOptions((open) => !open)} className={`grid size-7 place-items-center rounded-full ${showAverageOptions ? "bg-[#eef2eb] text-[#31483a]" : "text-[#748071] hover:bg-[#f2f4ef]"}`}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="size-4"><circle cx="5" cy="12" r="2.5"/><circle cx="12" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/></svg></button>{showAverageOptions && <div className="absolute bottom-full right-0 z-50 mb-2 w-60 rounded-2xl border border-[#e3e6dd] bg-white p-4 text-[#26332b] shadow-xl"><p className="text-sm font-semibold">Custom average division</p><p className="mt-1 text-xs text-[#879083]">Average spending per this amount of time</p><label className="mt-3 flex items-center justify-between gap-2 text-xs font-medium text-[#657063]">Division size<input aria-label="Average division size" type="number" min="1" max="120" placeholder="1" value={averageDivisionSizeDraft} onChange={(event) => { const value = event.target.value; setAverageDivisionSizeDraft(value); if (!value) return; const size = Number(value); if (Number.isInteger(size) && size >= 1 && size <= 120) setAverageDivisionSize(size); }} onBlur={() => { if (!averageDivisionSizeDraft) setAverageDivisionSizeDraft(String(averageDivisionSize)); }} className="w-20 rounded-lg border border-[#e1e5dc] px-3 py-2 text-xs text-[#31483a]"/></label><div className="mt-2 grid grid-cols-4 rounded-xl bg-[#f2f4ef] p-1">{([{ unit: "day", label: "Day" }, { unit: "week", label: "Week" }, { unit: "month", label: "Month" }, { unit: "year", label: "Year" }] as const).map(({ unit, label }) => <button key={unit} type="button" aria-pressed={averageDivisionUnit === unit} onClick={() => setAverageDivisionUnit(unit)} className={`rounded-lg px-1 py-2 text-[10px] font-semibold ${averageDivisionUnit === unit ? "bg-white text-[#31483a] shadow-sm" : "text-[#748071]"}`}>{label}</button>)}</div></div>}</div></div></SectionCard>
-                            <DashboardComparisonCard startDate={startDate} endDate={endDate} baseUnit={rangeUnit} baseCount={rangeCount} preset={activePreset}
+                            <TotalCard heading={selectedPoints.size ? `Net ${spendingVerb} · ${selectedRangeLabel}` : firstCardLead}
+                                amount={money(currentTotal)}
+                                detail={irregularRange ? endDate !== dateInputValue(new Date()) ? `${rangeLead}, ${durationLabel(start, localDate(endDate))}` : `Since ${start.toLocaleDateString()}${durationLabel(start, localDate(endDate)) ? `, ${durationLabel(start, localDate(endDate))}` : ""}` : `(Since ${start.toLocaleDateString()})`} />
+                            <AverageCard total={currentTotal} startDate={startDate} endDate={endDate} />
+                            <ComparisonCard startDate={startDate} endDate={endDate} baseUnit={rangeUnit} baseCount={rangeCount} preset={activePreset}
                                 isIncluded={(transaction) => !excludedCategoryIds.has(transactionCategoryId(transaction.category, categories))} />
                      </div><div className="flex min-w-0 gap-3 rounded-xl border border-[#e3e7df] bg-white p-3"><div className="flex w-28 shrink-0 flex-col justify-center gap-2 border-r border-[#edf0e9] pr-3"><button type="button" onClick={() => setExcludedCategoryIds(new Set())} className="rounded-lg bg-[#31483a] px-2 py-2.5 text-[10px] font-semibold text-white">Enable all</button><button type="button" onClick={() => setExcludedCategoryIds(new Set(categories.map((category) => category.id)))} className="rounded-lg border border-[#e1e5dc] px-2 py-2.5 text-[10px] font-semibold text-[#657063] hover:bg-[#f2f4ef]">Disable all</button></div><div className="relative min-w-0 flex-1"><div ref={categoryTrackRef} aria-label="Category inclusion controls. Drag to scroll horizontally." className="w-full cursor-grab select-none overflow-x-auto overscroll-x-contain active:cursor-grabbing [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" onPointerDown={(event) => { if (event.pointerType !== "mouse" || event.button !== 0 || !categoryTrackRef.current) return; categoryDraggedRef.current = false; categoryDragRef.current = { pointerId: event.pointerId, startX: event.clientX, startScrollLeft: categoryTrackRef.current.scrollLeft }; }} onPointerMove={(event) => { const drag = categoryDragRef.current; if (!drag || drag.pointerId !== event.pointerId || !categoryTrackRef.current) return; const distance = event.clientX - drag.startX; if (Math.abs(distance) > 4) { categoryDraggedRef.current = true; if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId); } categoryTrackRef.current.scrollLeft = drag.startScrollLeft - distance; }} onPointerUp={(event) => { if (categoryDragRef.current?.pointerId === event.pointerId) { categoryDragRef.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); } }} onPointerCancel={() => { categoryDragRef.current = null; }} onClickCapture={(event) => { if (categoryDraggedRef.current) { event.preventDefault(); event.stopPropagation(); categoryDraggedRef.current = false; } }}><div className="flex w-max gap-2 py-1">{categories.slice(0, 16).map((category) => { const included = !excludedCategoryIds.has(category.id); return <button key={category.id} type="button" aria-pressed={included} onClick={() => toggleCategoryIncluded(category.id)} className={`flex h-[4.5rem] w-32 shrink-0 items-center gap-3 rounded-xl border px-3 text-left transition ${included ? "shadow-sm" : "opacity-80"}`} style={{ backgroundColor: included ? category.color : pastelColor(category.color), borderColor: included ? category.color : `${category.color}70` }}><i className={`size-3 shrink-0 rounded-full ${included ? "ring-2 ring-white/80" : ""}`} style={{ backgroundColor: included ? "#ffffff" : category.color }} /><span className="truncate text-xs font-semibold" style={{ color: included ? categoryTextColor(category.color) : "#39473d" }}>{category.name}</span></button>; })}</div></div>{categoryTrackOverflows && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-white via-white/90 to-transparent" />}</div></div></div>;
                         if (section === "chart") return <SectionCard key={section}>
