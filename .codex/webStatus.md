@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Promoted the comparison difference to the main amount and simplified its supporting text.
 - [x] Extracted dashboard totals, averages, and comparisons into separate card components.
 - [x] Expanded the dashboard to three cards and extended the comparison divider through the selector area.
 - [x] Split the dashboard comparison card into current subdivision totals and historical average differences.
