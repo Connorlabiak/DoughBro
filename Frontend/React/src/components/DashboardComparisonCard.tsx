@@ -63,6 +63,10 @@ function currency(value: number) {
     return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(Math.abs(value));
 }
 
+function displayDate(date: Date) {
+    return date.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "numeric" });
+}
+
 export default function DashboardComparisonCard({ startDate, endDate, baseUnit, baseCount, preset, isIncluded }: Props) {
     const [unit, setUnit] = useState<Unit>("month");
     const [size, setSize] = useState(1);
@@ -122,8 +126,11 @@ export default function DashboardComparisonCard({ startDate, endDate, baseUnit, 
     const current = data ? total(data.current) : 0;
     const reference = data ? total(data.reference) / divisions(referenceStart, referenceEnd, size, unit) : 0;
     const hasReference = data?.reference.some(isIncluded) ?? false;
-    const difference = current - reference;
+    const difference = reference < 0 ? reference - current : current - reference;
     const divisionLabel = size === 1 ? unit : `${size} ${unit}s`;
+    const averageLabel = size === 1
+        ? { day: "daily", week: "weekly", month: "monthly", year: "yearly" }[unit]
+        : `${size}-${unit}`;
     const selectMode = (next: ReferenceMode) => {
         if (next === "dates" && mode !== "dates") {
             setCustomStart(dateValue(selectedReferenceStart));
@@ -137,13 +144,23 @@ export default function DashboardComparisonCard({ startDate, endDate, baseUnit, 
         setMode(next);
     };
 
-    return <section className="relative flex h-36 flex-col rounded-[1.35rem] border border-[#e7e9e1] bg-white p-4 shadow-[0_8px_30px_-24px_rgba(34,46,35,.3)] sm:p-5">
-        <p className="text-sm font-medium text-[#879083]">Difference vs. average per {divisionLabel}</p>
-        <p className={`mt-1 text-3xl font-semibold tracking-tight ${difference > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>
-            {!validReference ? "—" : failed ? "—" : !data ? "…" : !hasReference ? "—" : `${difference > 0 ? "+" : difference < 0 ? "−" : ""}${currency(difference)}`}
-        </p>
-        <div className="mt-auto flex items-center justify-between gap-2 pt-2">
-            <p className="text-xs text-[#879083]">{!validReference ? "Choose a valid range" : failed ? "Comparison unavailable" : !data ? "Loading comparison" : !hasReference ? "No comparison data" : `vs. ${currency(reference)} per ${divisionLabel}`}</p>
+    return <section className="relative flex min-h-36 flex-col rounded-[1.35rem] border border-[#e7e9e1] bg-white p-4 shadow-[0_8px_30px_-24px_rgba(34,46,35,.3)] sm:col-span-2 sm:p-5 xl:col-span-1">
+        <div className="grid flex-1 grid-cols-2 divide-x divide-[#e3e6dd]">
+            <div className="min-w-0 pr-3">
+                <p className="text-sm font-medium text-[#879083]">Over the past {divisionLabel}, you've {current < 0 ? "made" : "spent"}</p>
+                <p className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{failed ? "—" : !data ? "…" : currency(current)}</p>
+                <p className="mt-2 text-xs text-[#879083]">(Since {displayDate(currentStart)})</p>
+            </div>
+            <div className="min-w-0 pl-3">
+                <p className={`text-sm font-medium ${difference > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>
+                    {!validReference ? "Choose a valid range" : failed ? "Comparison unavailable" : !data ? "Loading comparison" : !hasReference ? "No comparison data" : `This is ${currency(difference)} ${difference > 0 ? "more" : difference < 0 ? "less" : "different"}`}
+                </p>
+                <p className="mt-1 text-xs text-[#879083]">than your {averageLabel} average {reference < 0 ? "earnings" : "spending"} of</p>
+                <p className="mt-1 text-2xl font-semibold tracking-tight">{data && validReference && hasReference ? currency(reference) : "—"}</p>
+                <p className="mt-1 text-xs text-[#879083]">(Measured since {displayDate(referenceStart)})</p>
+            </div>
+        </div>
+        <div className="mt-2 flex justify-end">
             <div ref={menuRef} className="relative flex shrink-0 items-center rounded-full border border-[#e3e6dd] bg-white p-0.5">
                 {units.map((item) => <button key={item} type="button" aria-label={`Compare per ${item}`} aria-pressed={unit === item && size === 1}
                     onClick={() => { setUnit(item); setSize(1); setSizeDraft("1"); }}
