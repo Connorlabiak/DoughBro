@@ -233,6 +233,9 @@ export default function Dashboard() {
     const analyticsTransactions = useMemo(() => transactionsForPointIndexes(periodItems, start, period, selectedPointIndexes), [periodItems, start, period, selectedPoints]);
     const points = useMemo(() => buildPoints(analyticsTransactions, start, period), [analyticsTransactions, start, period]);
     const currentTotal = spendTotal(analyticsTransactions);
+    const averageDivisionCount = divisionCount(start, localDate(endDate), averageDivisionSize, averageDivisionUnit);
+    const averagePerDivision = currentTotal / averageDivisionCount;
+    const averageDivisionLabel = `Per ${averageDivisionSize === 1 ? "" : `${averageDivisionSize} `}${averageDivisionUnit}${averageDivisionSize === 1 ? "" : "s"}`;
     const pastTotals = useMemo(() => Array.from({ length: averageWindow }, (_, index) => {
         const priorStart = shiftPeriod(start, period, -(index + 1));
         return periodEnd(priorStart, period).getTime() > firstTransactionDate
