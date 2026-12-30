@@ -7,8 +7,10 @@ import { Input } from "@/components/ui/input";
 import TotalCard from "@/components/TotalCard";
 import AverageCard from "@/components/AverageCard";
 import ComparisonCard from "@/components/ComparisonCard";
+import CategoryBar from "@/components/CategoryBar";
+import { categoryForValue, categoryName, isHiddenCategory, isIncludedCategory, isUnsortedCategory, transactionCategoryId } from "@/lib/dashboardCategories";
 import { getCategories } from "@/services/categoryService";
-import { getTransactions } from "@/services/transactionService";
+import { getTransactions, getTransactionsInRange } from "@/services/transactionService";
 import { cn } from "@/lib/utils";
 import type { Category, Transaction } from "@/types/api";
 
@@ -91,45 +93,15 @@ function spendTotal(transactions: Transaction[]) {
     return transactions.reduce((sum, transaction) => sum + transaction.amount, 0);
 }
 
-function categoryForValue(value: string | null | undefined, categories: Category[]) {
-    if (!value || value.trim() === "" || ["unsorted", "uncategorized"].includes(value.toLowerCase())) return undefined;
-    return categories.find((category) => category.id === value)
-        ?? categories.find((category) => category.name.toLowerCase() === value.toLowerCase());
-}
-
-function categoryName(value: string | null | undefined, categories: Category[]) {
-    if (!value || value.trim() === "" || ["unsorted", "uncategorized"].includes(value.toLowerCase())) return "Unsorted";
-    return categoryForValue(value, categories)?.name ?? value.replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function transactionCategoryId(value: string | null | undefined, categories: Category[]) {
-    const matched = categoryForValue(value, categories);
-    return matched?.id ?? (categoryName(value, categories) === "Unsorted" ? "unsorted" : value ?? "unsorted");
-}
-
 function fallbackCategoryColor(value: string, index: number) {
     if (value === "unsorted" || value === "uncategorized") return "#849187";
     const hash = [...value].reduce((total, character) => total + character.charCodeAt(0), 0);
     return COLOR_SET[hash % COLOR_SET.length] ?? COLOR_SET[index % COLOR_SET.length];
 }
 
-function pastelColor(hex: string) {
-    const value = hex.replace("#", "");
-    if (!/^[0-9a-f]{6}$/i.test(value)) return "#f0f2ed";
-    const channels = [0, 2, 4].map((index) => Number.parseInt(value.slice(index, index + 2), 16));
-    return `rgb(${channels.map((channel) => Math.round(channel * 0.18 + 255 * 0.82)).join(", ")})`;
-}
-
-function categoryTextColor(hex: string) {
-    const value = hex.replace("#", "");
-    if (!/^[0-9a-f]{6}$/i.test(value)) return "#26332b";
-    const [red, green, blue] = [0, 2, 4].map((index) => Number.parseInt(value.slice(index, index + 2), 16));
-    return (red * 0.299 + green * 0.587 + blue * 0.114) > 155 ? "#26332b" : "#ffffff";
-}
-
 function periodTransactions(transactions: Transaction[], start: Date, period: Period, excludedCategoryIds: Set<string>, categories: Category[]) {
     const end = periodEnd(start, period);
-    return transactions.filter((transaction) => isWithin(localDate(transaction.date), start, end) && !excludedCategoryIds.has(transactionCategoryId(transaction.category, categories)));
+    return transactions.filter((transaction) => isWithin(localDate(transaction.date), start, end) && isIncludedCategory(transaction.category, categories, excludedCategoryIds));
 }
 
 function buildPoints(transactions: Transaction[], start: Date, period: Period): ChartPoint[] {
@@ -202,10 +174,8 @@ export default function Dashboard() {
     const [sortMode, setSortMode] = useState<SortMode>("spend");
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
     const [excludedCategoryIds, setExcludedCategoryIds] = useState<Set<string>>(() => new Set());
-    const categoryTrackRef = useRef<HTMLDivElement>(null);
-    const categoryDragRef = useRef<{ pointerId: number; startX: number; startScrollLeft: number } | null>(null);
-    const categoryDraggedRef = useRef(false);
-    const [categoryTrackOverflows, setCategoryTrackOverflows] = useState(false);
+    const [rangeData, setRangeData] = useState<{ start: string; end: string; items: Transaction[] } | null>(null);
+    const [comparisonHasUnsorted, setComparisonHasUnsorted] = useState(false);
     const [selectedPoints, setSelectedPoints] = useState<Set<string>>(() => new Set());
     const [transactionPage, setTransactionPage] = useState(1);
     const [pageSize, setPageSize] = useState(20);
@@ -224,14 +194,13 @@ export default function Dashboard() {
     }, []);
 
     useEffect(() => {
-        const track = categoryTrackRef.current;
-        if (!track) return;
-        const updateOverflow = () => setCategoryTrackOverflows(track.scrollWidth > track.clientWidth + 1);
-        updateOverflow();
-        const observer = new ResizeObserver(updateOverflow);
-        observer.observe(track);
-        return () => observer.disconnect();
-    }, [categories.length]);
+        let cancelled = false;
+        if (!startDate || !endDate || startDate > endDate) return;
+        void getTransactionsInRange(startDate, endDate).then((items) => {
+            if (!cancelled) setRangeData({ start: startDate, end: endDate, items });
+        }).catch(() => { if (!cancelled) setRangeData(null); });
+        return () => { cancelled = true; };
+    }, [startDate, endDate]);
 
     useEffect(() => {
         const closeOnOutsidePointer = (event: PointerEvent) => {
@@ -245,8 +214,19 @@ export default function Dashboard() {
 
     const start = useMemo(() => localDate(startDate), [startDate]);
     const end = useMemo(() => { const date = localDate(endDate); date.setDate(date.getDate() + 1); return date; }, [endDate]);
-    const firstTransactionDate = useMemo(() => transactions.length ? Math.min(...transactions.map((transaction) => localDate(transaction.date).getTime())) : Number.POSITIVE_INFINITY, [transactions]);
-    const periodItems = useMemo(() => transactions.filter((transaction) => isWithin(localDate(transaction.date), start, end) && !excludedCategoryIds.has(transactionCategoryId(transaction.category, categories))), [transactions, start, end, excludedCategoryIds, categories]);
+    const firstTransactionDate = useMemo(() => {
+        const eligible = transactions.filter((transaction) => !isHiddenCategory(transaction.category, categories) && !isUnsortedCategory(transaction.category, categories));
+        return eligible.length ? Math.min(...eligible.map((transaction) => localDate(transaction.date).getTime())) : Number.POSITIVE_INFINITY;
+    }, [transactions, categories]);
+    const selectedRangeItems = useMemo(() => {
+        const items = rangeData?.start === startDate && rangeData.end === endDate ? rangeData.items : transactions;
+        return items.filter((transaction) => isWithin(localDate(transaction.date), start, end));
+    }, [rangeData, startDate, endDate, transactions, start, end]);
+    const hasUnsortedInRange = selectedRangeItems.some((transaction) => isUnsortedCategory(transaction.category, categories));
+    const visiblePeriodItems = useMemo(() => selectedRangeItems.filter((transaction) =>
+        !isHiddenCategory(transaction.category, categories) && !excludedCategoryIds.has(transactionCategoryId(transaction.category, categories))
+    ), [selectedRangeItems, categories, excludedCategoryIds]);
+    const periodItems = useMemo(() => visiblePeriodItems.filter((transaction) => isIncludedCategory(transaction.category, categories, excludedCategoryIds)), [visiblePeriodItems, categories, excludedCategoryIds]);
     const basePoints = useMemo(() => buildPoints(periodItems, start, period), [periodItems, start, period]);
     const selectedDatePoints = basePoints.filter((point) => selectedPoints.has(point.key));
     const selectedPointIndexes = selectedDatePoints.map((point) => basePoints.findIndex((basePoint) => basePoint.key === point.key));
@@ -289,14 +269,14 @@ export default function Dashboard() {
     }, [categories, currentCategoryTotals, transactions, start, period, averageWindow, currentTotal, sortMode, firstTransactionDate, selectedPoints, excludedCategoryIds]);
     const categoryScale = Math.max(1, ...categorySummaries.map((category) => Math.abs(category.amount)));
 
-    const filteredTransactions = useMemo(() => analyticsTransactions.filter((transaction) => {
+    const filteredTransactions = useMemo(() => transactionsForPointIndexes(visiblePeriodItems, start, period, selectedPointIndexes).filter((transaction) => {
         const matchedCategory = categoryForValue(transaction.category, categories);
         const transactionCategoryId = matchedCategory?.id ?? (categoryName(transaction.category, categories) === "Unsorted" ? "unsorted" : transaction.category ?? "unsorted");
         const matchesCategory = !selectedCategory || transactionCategoryId === selectedCategory;
         const matchesSource = source === "all" || transaction.origin.toLowerCase() === source;
         const haystack = `${transaction.name} ${transaction.merchantName ?? ""} ${transaction.description ?? ""}`.toLowerCase();
         return matchesCategory && matchesSource && haystack.includes(query.toLowerCase());
-    }).sort((a, b) => localDate(b.date).getTime() - localDate(a.date).getTime()), [analyticsTransactions, categories, selectedCategory, source, query]);
+    }).sort((a, b) => localDate(b.date).getTime() - localDate(a.date).getTime()), [visiblePeriodItems, start, period, selectedPoints, categories, selectedCategory, source, query]);
     const transactionPageCount = Math.max(1, Math.ceil(filteredTransactions.length / pageSize));
     const currentTransactionPage = Math.min(transactionPage, transactionPageCount);
     const visibleTransactions = filteredTransactions.slice((currentTransactionPage - 1) * pageSize, currentTransactionPage * pageSize);
@@ -304,12 +284,6 @@ export default function Dashboard() {
         const next = new Set(current);
         if (next.has(key)) next.delete(key);
         else next.add(key);
-        return next;
-    });
-    const toggleCategoryIncluded = (categoryId: string) => setExcludedCategoryIds((current) => {
-        const next = new Set(current);
-        if (next.has(categoryId)) next.delete(categoryId);
-        else next.add(categoryId);
         return next;
     });
     useEffect(() => setTransactionPage(1), [query, source, selectedCategory, selectedPoints, period, startDate, endDate, excludedCategoryIds]);
@@ -397,8 +371,14 @@ export default function Dashboard() {
                                 detail={irregularRange ? endDate !== dateInputValue(new Date()) ? `${rangeLead}, ${durationLabel(start, localDate(endDate))}` : `Since ${start.toLocaleDateString()}${durationLabel(start, localDate(endDate)) ? `, ${durationLabel(start, localDate(endDate))}` : ""}` : `(Since ${start.toLocaleDateString()})`} />
                             <AverageCard total={currentTotal} startDate={startDate} endDate={endDate} />
                             <ComparisonCard startDate={startDate} endDate={endDate} baseUnit={rangeUnit} baseCount={rangeCount} preset={activePreset}
-                                isIncluded={(transaction) => !excludedCategoryIds.has(transactionCategoryId(transaction.category, categories))} />
-                     </div><div className="flex min-w-0 gap-3 rounded-xl border border-[#e3e7df] bg-white p-3"><div className="flex w-28 shrink-0 flex-col justify-center gap-2 border-r border-[#edf0e9] pr-3"><button type="button" onClick={() => setExcludedCategoryIds(new Set())} className="rounded-lg bg-[#31483a] px-2 py-2.5 text-[10px] font-semibold text-white">Enable all</button><button type="button" onClick={() => setExcludedCategoryIds(new Set(categories.map((category) => category.id)))} className="rounded-lg border border-[#e1e5dc] px-2 py-2.5 text-[10px] font-semibold text-[#657063] hover:bg-[#f2f4ef]">Disable all</button></div><div className="relative min-w-0 flex-1"><div ref={categoryTrackRef} aria-label="Category inclusion controls. Drag to scroll horizontally." className="w-full cursor-grab select-none overflow-x-auto overscroll-x-contain active:cursor-grabbing [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" onPointerDown={(event) => { if (event.pointerType !== "mouse" || event.button !== 0 || !categoryTrackRef.current) return; categoryDraggedRef.current = false; categoryDragRef.current = { pointerId: event.pointerId, startX: event.clientX, startScrollLeft: categoryTrackRef.current.scrollLeft }; }} onPointerMove={(event) => { const drag = categoryDragRef.current; if (!drag || drag.pointerId !== event.pointerId || !categoryTrackRef.current) return; const distance = event.clientX - drag.startX; if (Math.abs(distance) > 4) { categoryDraggedRef.current = true; if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId); } categoryTrackRef.current.scrollLeft = drag.startScrollLeft - distance; }} onPointerUp={(event) => { if (categoryDragRef.current?.pointerId === event.pointerId) { categoryDragRef.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); } }} onPointerCancel={() => { categoryDragRef.current = null; }} onClickCapture={(event) => { if (categoryDraggedRef.current) { event.preventDefault(); event.stopPropagation(); categoryDraggedRef.current = false; } }}><div className="flex w-max gap-2 py-1">{categories.slice(0, 16).map((category) => { const included = !excludedCategoryIds.has(category.id); return <button key={category.id} type="button" aria-pressed={included} onClick={() => toggleCategoryIncluded(category.id)} className={`flex h-[4.5rem] w-32 shrink-0 items-center gap-3 rounded-xl border px-3 text-left transition ${included ? "shadow-sm" : "opacity-80"}`} style={{ backgroundColor: included ? category.color : pastelColor(category.color), borderColor: included ? category.color : `${category.color}70` }}><i className={`size-3 shrink-0 rounded-full ${included ? "ring-2 ring-white/80" : ""}`} style={{ backgroundColor: included ? "#ffffff" : category.color }} /><span className="truncate text-xs font-semibold" style={{ color: included ? categoryTextColor(category.color) : "#39473d" }}>{category.name}</span></button>; })}</div></div>{categoryTrackOverflows && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-white via-white/90 to-transparent" />}</div></div></div>;
+                                isIncluded={(transaction) => isIncludedCategory(transaction.category, categories, excludedCategoryIds)}
+                                isUnsorted={(transaction) => isUnsortedCategory(transaction.category, categories)} onUnsortedChange={setComparisonHasUnsorted} />
+                     </div>
+                            {(hasUnsortedInRange || comparisonHasUnsorted) && <div role="status" className="rounded-xl border border-[#edc9c0] bg-[#fff4f0] px-4 py-2.5 text-sm font-medium text-[#a6483c]">
+                                This range includes unsorted transactions. Sort transactions in this range for them to be included in calculations
+                            </div>}
+                            <CategoryBar categories={categories} excludedIds={excludedCategoryIds} onChange={setExcludedCategoryIds} />
+                        </div>;
                         if (section === "chart") return <SectionCard key={section}>
                             <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#8a9486]">Spending rhythm · {period}</p><h2 className="mt-1 text-lg font-semibold">{period === "week" ? "Daily net spending" : period === "month" ? "Weekly net spending" : "Monthly net spending"}</h2></div><div className="flex rounded-lg bg-[#f2f4ef] p-1"><button type="button" onClick={() => setChartMode("daily")} className={`rounded-md px-3 py-2 text-xs font-semibold ${chartMode === "daily" ? "bg-white shadow-sm" : "text-[#828a7f]"}`}>By {windowLabel}</button><button type="button" onClick={() => setChartMode("cumulative")} className={`rounded-md px-3 py-2 text-xs font-semibold ${chartMode === "cumulative" ? "bg-white shadow-sm" : "text-[#828a7f]"}`}>Cumulative {period}</button></div></div>
                             {points.every((point) => point.amount === 0) ? <div className="grid min-h-56 place-items-center rounded-xl bg-[#f7f8f4] text-center"><div><p className="text-sm font-semibold">No spending in this {period} yet</p><p className="mt-1 text-xs text-[#90988c]">Once transactions arrive, you’ll see your spending rhythm here.</p></div></div> : <div className="overflow-x-auto rounded-xl bg-[#f8f9f6] p-3 sm:p-5"><div className="relative h-56 min-w-[900px] sm:h-64"><div className="absolute inset-0 flex flex-col justify-between pb-7 pt-2 text-[10px] text-[#9ba296]">{[1, 0, -1].map((part) => <div key={part} className="relative border-t border-dashed border-[#e1e5dc] pl-1">{money(chartMax * part, true)}</div>)}</div><svg role="img" aria-label={`${chartMode === "daily" ? "Net spending" : "Cumulative net spending"} by ${period === "week" ? "day" : period === "month" ? "week" : "month"}`} viewBox="0 0 100 108" preserveAspectRatio="none" className="absolute inset-x-8 top-2 h-[calc(100%-2rem)] w-[calc(100%-4rem)] overflow-visible">

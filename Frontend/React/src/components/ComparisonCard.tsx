@@ -11,6 +11,8 @@ type Props = {
     baseCount: number;
     preset: string | null;
     isIncluded: (transaction: Transaction) => boolean;
+    isUnsorted: (transaction: Transaction) => boolean;
+    onUnsortedChange: (hasUnsorted: boolean) => void;
 };
 
 const units = ["day", "week", "month", "year"] as const;
@@ -67,7 +69,7 @@ function displayDate(date: Date) {
     return date.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "numeric" });
 }
 
-export default function ComparisonCard({ startDate, endDate, baseUnit, baseCount, preset, isIncluded }: Props) {
+export default function ComparisonCard({ startDate, endDate, baseUnit, baseCount, preset, isIncluded, isUnsorted, onUnsortedChange }: Props) {
     const [unit, setUnit] = useState<Unit>("month");
     const [size, setSize] = useState(1);
     const [sizeDraft, setSizeDraft] = useState("1");
@@ -126,6 +128,8 @@ export default function ComparisonCard({ startDate, endDate, baseUnit, baseCount
     const current = data ? total(data.current) : 0;
     const reference = data ? total(data.reference) / divisions(referenceStart, referenceEnd, size, unit) : 0;
     const hasReference = data?.reference.some(isIncluded) ?? false;
+    const hasUnsortedReference = data?.reference.some(isUnsorted) ?? false;
+    useEffect(() => onUnsortedChange(hasUnsortedReference), [hasUnsortedReference, onUnsortedChange]);
     const netSpendingChange = current - reference;
     const difference = reference < 0 ? -netSpendingChange : netSpendingChange;
     const currentVerb = current < 0 || (current === 0 && reference < 0) ? "made" : "spent";

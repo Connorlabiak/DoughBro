@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Excluded hidden and unsorted transactions from dashboard statistics, extracted the category bar, and added range warnings for unsorted transactions.
 - [x] Matched zero-value comparison wording to the reference earnings or spending.
 - [x] Made comparison colors follow changes in net spending, including earnings.
 - [x] Promoted the comparison difference to the main amount and simplified its supporting text.
