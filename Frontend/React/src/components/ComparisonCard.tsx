@@ -128,6 +128,7 @@ export default function ComparisonCard({ startDate, endDate, baseUnit, baseCount
     const hasReference = data?.reference.some(isIncluded) ?? false;
     const netSpendingChange = current - reference;
     const difference = reference < 0 ? -netSpendingChange : netSpendingChange;
+    const currentVerb = current < 0 || (current === 0 && reference < 0) ? "made" : "spent";
     const divisionLabel = size === 1 ? unit : `${size} ${unit}s`;
     const averageLabel = size === 1
         ? { day: "daily", week: "weekly", month: "monthly", year: "yearly" }[unit]
@@ -148,7 +149,7 @@ export default function ComparisonCard({ startDate, endDate, baseUnit, baseCount
     return <section className="relative flex min-h-36 flex-col rounded-[1.35rem] border border-[#e7e9e1] bg-white shadow-[0_8px_30px_-24px_rgba(34,46,35,.3)] sm:col-span-2 lg:col-span-1">
         <div className="grid flex-1 grid-cols-[4fr_5fr] divide-x divide-[#e3e6dd]">
             <div className="min-w-0 p-4 sm:p-5">
-                <p className="text-sm font-medium text-[#879083]">Over the past {divisionLabel}, you've {current < 0 ? "made" : "spent"}</p>
+                <p className="text-sm font-medium text-[#879083]">Over the past {divisionLabel}, you've {currentVerb}</p>
                 <p className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{failed ? "—" : !data ? "…" : currency(current)}</p>
                 <p className="mt-2 text-xs text-[#879083]">(Since {displayDate(currentStart)})</p>
             </div>
