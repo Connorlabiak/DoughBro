@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Added a configurable dashboard comparison card with time division shortcuts, lookback and date ranges, and historical transaction retrieval.
 - [x] Fixed average-per-division to use the selected end date rather than the inclusive transaction-filter boundary.
 - [x] Fixed summary card heights, aligned average controls, made division inputs editable when cleared, and added outside-click menu dismissal.
 - [x] Reworked the second dashboard card to show net average per selectable time division and tightened the first two cards.

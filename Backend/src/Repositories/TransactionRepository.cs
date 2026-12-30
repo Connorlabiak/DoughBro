@@ -51,12 +51,12 @@ namespace DoughBro.src.Repositories
             }
         }
 
-        public async Task<IEnumerable<TransactionModel>> GetAllTransactions(string userId, int limit)
+        public async Task<IEnumerable<TransactionModel>> GetAllTransactions(string userId, int limit, string? startDate = null, string? endDate = null)
         {
-            QuerySnapshot snapshot = await _db.Collection("users").Document(userId).Collection("transactions")
-                .OrderByDescending("Date")
-                .Limit(limit)
-                .GetSnapshotAsync();
+            Query query = _db.Collection("users").Document(userId).Collection("transactions");
+            if (startDate is not null) query = query.WhereGreaterThanOrEqualTo("Date", startDate);
+            if (endDate is not null) query = query.WhereLessThanOrEqualTo("Date", endDate);
+            QuerySnapshot snapshot = await query.OrderByDescending("Date").Limit(limit).GetSnapshotAsync();
 
             return snapshot.Documents.Select(doc => doc.ConvertTo<TransactionModel>());
         }
