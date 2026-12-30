@@ -3,6 +3,7 @@
 ## Currently Working On
 
 ## Recently Completed
+- [x] Made comparison colors follow changes in net spending, including earnings.
 - [x] Promoted the comparison difference to the main amount and simplified its supporting text.
 - [x] Extracted dashboard totals, averages, and comparisons into separate card components.
 - [x] Expanded the dashboard to three cards and extended the comparison divider through the selector area.

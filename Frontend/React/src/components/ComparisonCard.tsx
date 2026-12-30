@@ -126,7 +126,8 @@ export default function ComparisonCard({ startDate, endDate, baseUnit, baseCount
     const current = data ? total(data.current) : 0;
     const reference = data ? total(data.reference) / divisions(referenceStart, referenceEnd, size, unit) : 0;
     const hasReference = data?.reference.some(isIncluded) ?? false;
-    const difference = reference < 0 ? reference - current : current - reference;
+    const netSpendingChange = current - reference;
+    const difference = reference < 0 ? -netSpendingChange : netSpendingChange;
     const divisionLabel = size === 1 ? unit : `${size} ${unit}s`;
     const averageLabel = size === 1
         ? { day: "daily", week: "weekly", month: "monthly", year: "yearly" }[unit]
@@ -154,10 +155,9 @@ export default function ComparisonCard({ startDate, endDate, baseUnit, baseCount
             <div className="flex min-w-0 flex-col items-start p-4 sm:p-5">
                 {!validReference || failed || !data || !hasReference ? <>
                     <p className="text-sm font-medium text-[#879083]">{!validReference ? "Choose a valid range" : failed ? "Comparison unavailable" : !data ? "Loading comparison" : "No comparison data"}</p>
-                    <p className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">—</p>
+                    <p className="text-2xl font-semibold tracking-tight sm:text-3xl">—</p>
                 </> : <>
-                    <p className="text-sm font-medium text-[#879083]">{difference === 0 ? "Comparison" : "This is"}</p>
-                    <p className={`mt-1 text-2xl font-semibold tracking-tight sm:text-3xl ${difference === 0 ? "text-[#26332b]" : (reference < 0 ? difference < 0 : difference > 0) ? "text-[#b56a52]" : "text-[#557d5c]"}`}>
+                    <p className={`text-2xl font-semibold tracking-tight sm:text-3xl ${netSpendingChange === 0 ? "text-[#26332b]" : netSpendingChange > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>
                         {difference === 0 ? "No difference" : `${currency(difference)} ${difference > 0 ? "more" : "less"}`}
                     </p>
                     <p className="mt-2 text-xs text-[#879083]">{difference === 0 ? "from" : "than"} your {averageLabel} average {reference < 0 ? "earnings" : "spending"} of {currency(reference)}</p>
