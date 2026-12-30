@@ -144,23 +144,21 @@ export default function DashboardComparisonCard({ startDate, endDate, baseUnit, 
         setMode(next);
     };
 
-    return <section className="relative flex min-h-36 flex-col rounded-[1.35rem] border border-[#e7e9e1] bg-white p-4 shadow-[0_8px_30px_-24px_rgba(34,46,35,.3)] sm:col-span-2 sm:p-5 xl:col-span-1">
+    return <section className="relative flex min-h-36 flex-col rounded-[1.35rem] border border-[#e7e9e1] bg-white shadow-[0_8px_30px_-24px_rgba(34,46,35,.3)] sm:col-span-2 lg:col-span-1">
         <div className="grid flex-1 grid-cols-2 divide-x divide-[#e3e6dd]">
-            <div className="min-w-0 pr-3">
+            <div className="min-w-0 p-4 sm:p-5">
                 <p className="text-sm font-medium text-[#879083]">Over the past {divisionLabel}, you've {current < 0 ? "made" : "spent"}</p>
                 <p className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{failed ? "—" : !data ? "…" : currency(current)}</p>
                 <p className="mt-2 text-xs text-[#879083]">(Since {displayDate(currentStart)})</p>
             </div>
-            <div className="min-w-0 pl-3">
+            <div className="flex min-w-0 flex-col items-start p-4 sm:p-5">
                 <p className={`text-sm font-medium ${difference > 0 ? "text-[#b56a52]" : "text-[#557d5c]"}`}>
                     {!validReference ? "Choose a valid range" : failed ? "Comparison unavailable" : !data ? "Loading comparison" : !hasReference ? "No comparison data" : `This is ${currency(difference)} ${difference > 0 ? "more" : difference < 0 ? "less" : "different"}`}
                 </p>
                 <p className="mt-1 text-xs text-[#879083]">than your {averageLabel} average {reference < 0 ? "earnings" : "spending"} of</p>
                 <p className="mt-1 text-2xl font-semibold tracking-tight">{data && validReference && hasReference ? currency(reference) : "—"}</p>
                 <p className="mt-1 text-xs text-[#879083]">(Measured since {displayDate(referenceStart)})</p>
-            </div>
-        </div>
-        <div className="mt-2 flex justify-end">
+                <div className="mt-auto flex w-full justify-end pt-2">
             <div ref={menuRef} className="relative flex shrink-0 items-center rounded-full border border-[#e3e6dd] bg-white p-0.5">
                 {units.map((item) => <button key={item} type="button" aria-label={`Compare per ${item}`} aria-pressed={unit === item && size === 1}
                     onClick={() => { setUnit(item); setSize(1); setSizeDraft("1"); }}
@@ -185,6 +183,8 @@ export default function DashboardComparisonCard({ startDate, endDate, baseUnit, 
                         <label key={label} className="text-[10px] font-medium">{label}<input type="date" value={value} onChange={(event) => { if (event.target.value) setter(event.target.value); }} className="mt-1 w-full rounded-lg border border-[#e1e5dc] px-1 py-1.5 text-xs"/></label>)}</div>}
                     <p className="mt-3 text-[10px] text-[#879083]">{referenceStart.toLocaleDateString()} – {parseDate(referenceLastValue).toLocaleDateString()}</p>
                 </div>}
+            </div>
+        </div>
             </div>
         </div>
     </section>;
